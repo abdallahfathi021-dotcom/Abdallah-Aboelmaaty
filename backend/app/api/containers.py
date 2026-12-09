@@ -1,0 +1,164 @@
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
+
+from app import container_number
+from app.api.deps import SessionDep
+from app.dwell import StageVisit, build_timeline
+from app.lanes import container_lane
+from app.models import Container, Shipment, Stage, StageEvent
+from app.schemas import (
+    ContainerCreate,
+    ContainerOut,
+    StageEventCreate,
+    StageEventOut,
+    StageTotalOut,
+    StageVisitOut,
+    TimelineOut,
+)
+from app.transitions import LoggedEvent, TransitionError, validate_event
+
+router = APIRouter(tags=["containers"])
+
+
+def get_container_or_404(session: SessionDep, number: str) -> Container:
+    number = container_number.normalize(number)
+    container = session.scalar(select(Container).where(Container.number == number))
+    if container is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "container not found")
+    return container
+
+
+@router.post("/containers", response_model=ContainerOut, status_code=status.HTTP_201_CREATED)
+def create_container(body: ContainerCreate, session: SessionDep) -> Container:
+    if body.shipment_id is not None and session.get(Shipment, body.shipment_id) is None:
+        raise HTTPException(422, "shipment does not exist")
+    container = Container(**body.model_dump())
+    session.add(container)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "container already registered") from None
+    return container
+
+
+@router.get("/containers", response_model=list[ContainerOut])
+def list_containers(
+    session: SessionDep,
+    shipment_id: int | None = None,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[Container]:
+    query = select(Container).order_by(Container.id).limit(limit).offset(offset)
+    if shipment_id is not None:
+        query = query.where(Container.shipment_id == shipment_id)
+    return list(session.scalars(query))
+
+
+@router.get("/containers/{number}", response_model=ContainerOut)
+def get_container(number: str, session: SessionDep) -> Container:
+    return get_container_or_404(session, number)
+
+
+@router.post(
+    "/containers/{number}/events",
+    response_model=StageEventOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def record_stage_event(number: str, body: StageEventCreate, session: SessionDep) -> StageEvent:
+    """Record a container entering or leaving a stage."""
+    container = get_container_or_404(session, number)
+    # Serialize writers for the same container so two departments recording
+    # at once cannot both pass the checks below.
+    session.execute(select(Container.id).where(Container.id == container.id).with_for_update())
+
+    stage = session.scalar(select(Stage).where(Stage.code == body.stage_code))
+    if stage is None:
+        raise HTTPException(422, f"unknown stage '{body.stage_code}'")
+
+    history = [LoggedEvent(e.stage.code, e.event_type, e.occurred_at) for e in container.events]
+    new = LoggedEvent(stage.code, body.event_type, body.occurred_at)
+    try:
+        validate_event(
+            history,
+            new,
+            red_lane_only=stage.red_lane_only,
+            lane=container_lane(container),
+            now=datetime.now(UTC),
+        )
+    except TransitionError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
+
+    event = StageEvent(
+        container_id=container.id,
+        stage=stage,
+        event_type=body.event_type,
+        occurred_at=body.occurred_at,
+        outcome=body.outcome,
+        notes=body.notes,
+    )
+    session.add(event)
+    session.commit()
+    session.refresh(event)
+    return event
+
+
+@router.get("/containers/{number}/events", response_model=list[StageEventOut])
+def list_stage_events(number: str, session: SessionDep) -> list[StageEvent]:
+    container = get_container_or_404(session, number)
+    query = (
+        select(StageEvent)
+        .where(StageEvent.container_id == container.id)
+        .options(selectinload(StageEvent.stage).selectinload(Stage.department))
+        .order_by(StageEvent.occurred_at, StageEvent.id)
+    )
+    return list(session.scalars(query))
+
+
+@router.get("/containers/{number}/timeline", response_model=TimelineOut)
+def get_timeline(number: str, session: SessionDep) -> TimelineOut:
+    """Where the container is now, and how long it spent in each stage."""
+    container = get_container_or_404(session, number)
+    stages = {
+        s.code: s for s in session.scalars(select(Stage).options(selectinload(Stage.department)))
+    }
+    events = [LoggedEvent(e.stage.code, e.event_type, e.occurred_at) for e in container.events]
+    timeline = build_timeline(events, now=datetime.now(UTC))
+    end = timeline.completed_at or timeline.now
+
+    def visit_out(visit: StageVisit) -> StageVisitOut:
+        stage = stages[visit.stage_code]
+        return StageVisitOut(
+            stage_code=stage.code,
+            stage_name=stage.name,
+            department_code=stage.department.code,
+            entered_at=visit.entered_at,
+            exited_at=visit.exited_at,
+            is_open=visit.is_open,
+            dwell_seconds=int(visit.dwell(end).total_seconds()),
+        )
+
+    totals = sorted(timeline.stage_totals.items(), key=lambda item: stages[item[0]].sequence)
+    return TimelineOut(
+        container_number=container.number,
+        lane=container_lane(container),
+        started_at=timeline.started_at,
+        completed_at=timeline.completed_at,
+        elapsed_seconds=int(timeline.elapsed.total_seconds()),
+        waiting_seconds=int(timeline.waiting.total_seconds()),
+        current=[visit_out(v) for v in timeline.current],
+        visits=[visit_out(v) for v in timeline.visits],
+        stage_totals=[
+            StageTotalOut(
+                stage_code=code,
+                stage_name=stages[code].name,
+                total_seconds=int(total.total_seconds()),
+            )
+            for code, total in totals
+        ],
+        as_of=timeline.now,
+    )
