@@ -6,7 +6,7 @@ from decimal import Decimal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from app import container_number
-from app.models import Lane
+from app.models import EventType, Lane
 
 
 class ORMModel(BaseModel):
@@ -95,3 +95,22 @@ class ContainerOut(ORMModel):
     seal_number: str | None
     package_count: int | None
     shipment_id: int | None
+
+
+class StageEventCreate(BaseModel):
+    stage_code: str
+    event_type: EventType
+    occurred_at: AwareDatetime
+    outcome: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class StageEventOut(ORMModel):
+    id: int
+    stage_code: str
+    department_code: str
+    event_type: EventType
+    occurred_at: datetime
+    recorded_at: datetime
+    outcome: str | None
+    notes: str | None

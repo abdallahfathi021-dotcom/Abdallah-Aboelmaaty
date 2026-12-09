@@ -1,11 +1,16 @@
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 from app import container_number
 from app.api.deps import SessionDep
-from app.models import Container, Shipment
-from app.schemas import ContainerCreate, ContainerOut
+from app.lanes import container_lane
+from app.models import Container, Shipment, Stage, StageEvent
+from app.schemas import ContainerCreate, ContainerOut, StageEventCreate, StageEventOut
+from app.transitions import LoggedEvent, TransitionError, validate_event
 
 router = APIRouter(tags=["containers"])
 
@@ -48,3 +53,58 @@ def list_containers(
 @router.get("/containers/{number}", response_model=ContainerOut)
 def get_container(number: str, session: SessionDep) -> Container:
     return get_container_or_404(session, number)
+
+
+@router.post(
+    "/containers/{number}/events",
+    response_model=StageEventOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def record_stage_event(number: str, body: StageEventCreate, session: SessionDep) -> StageEvent:
+    """Record a container entering or leaving a stage."""
+    container = get_container_or_404(session, number)
+    # Serialize writers for the same container so two departments recording
+    # at once cannot both pass the checks below.
+    session.execute(select(Container.id).where(Container.id == container.id).with_for_update())
+
+    stage = session.scalar(select(Stage).where(Stage.code == body.stage_code))
+    if stage is None:
+        raise HTTPException(422, f"unknown stage '{body.stage_code}'")
+
+    history = [LoggedEvent(e.stage.code, e.event_type, e.occurred_at) for e in container.events]
+    new = LoggedEvent(stage.code, body.event_type, body.occurred_at)
+    try:
+        validate_event(
+            history,
+            new,
+            red_lane_only=stage.red_lane_only,
+            lane=container_lane(container),
+            now=datetime.now(UTC),
+        )
+    except TransitionError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
+
+    event = StageEvent(
+        container_id=container.id,
+        stage=stage,
+        event_type=body.event_type,
+        occurred_at=body.occurred_at,
+        outcome=body.outcome,
+        notes=body.notes,
+    )
+    session.add(event)
+    session.commit()
+    session.refresh(event)
+    return event
+
+
+@router.get("/containers/{number}/events", response_model=list[StageEventOut])
+def list_stage_events(number: str, session: SessionDep) -> list[StageEvent]:
+    container = get_container_or_404(session, number)
+    query = (
+        select(StageEvent)
+        .where(StageEvent.container_id == container.id)
+        .options(selectinload(StageEvent.stage).selectinload(Stage.department))
+        .order_by(StageEvent.occurred_at, StageEvent.id)
+    )
+    return list(session.scalars(query))

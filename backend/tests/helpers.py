@@ -25,3 +25,17 @@ def create_container(client, **overrides) -> dict:
     response = client.post("/containers", json=body | overrides)
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def record(client, number: str, stage: str, event_type: str, at, **extra):
+    body = {"stage_code": stage, "event_type": event_type, "occurred_at": at.isoformat()}
+    return client.post(f"/containers/{number}/events", json=body | extra)
+
+
+def set_lane(client, shipment_id: int, lane: str) -> None:
+    serial = next(_serials)
+    declaration = client.post(
+        f"/shipments/{shipment_id}/declarations", json={"number": f"TESTDECL{serial:06d}"}
+    ).json()
+    response = client.patch(f"/declarations/{declaration['id']}/lane", json={"lane": lane})
+    assert response.status_code == 200, response.text

@@ -149,3 +149,11 @@ class StageEvent(Base):
 
     container: Mapped[Container] = relationship(back_populates="events")
     stage: Mapped[Stage] = relationship()
+
+    @property
+    def stage_code(self) -> str:
+        return self.stage.code
+
+    @property
+    def department_code(self) -> str:
+        return self.stage.department.code
