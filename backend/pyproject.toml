@@ -37,3 +37,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# Reference-data tables read better one row per line.
+"migrations/versions/*" = ["E501"]
