@@ -1,6 +1,12 @@
 """Request and response bodies for the API."""
 
-from pydantic import BaseModel, ConfigDict
+from datetime import datetime
+from decimal import Decimal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+
+from app import container_number
+from app.models import Lane
 
 
 class ORMModel(BaseModel):
@@ -23,3 +29,69 @@ class StageOut(ORMModel):
     department: DepartmentOut
     target_hours: int | None
     red_lane_only: bool
+
+
+class ShipmentCreate(BaseModel):
+    bill_of_lading: str = Field(min_length=1, max_length=50)
+    acid: str | None = Field(default=None, max_length=50)
+    vessel_name: str | None = Field(default=None, max_length=200)
+    expected_arrival_at: AwareDatetime | None = None
+    actual_arrival_at: AwareDatetime | None = None
+
+
+class ShipmentOut(ORMModel):
+    id: int
+    bill_of_lading: str
+    acid: str | None
+    vessel_name: str | None
+    expected_arrival_at: datetime | None
+    actual_arrival_at: datetime | None
+
+
+class DeclarationCreate(BaseModel):
+    number: str = Field(min_length=1, max_length=50)
+    hs_code: str | None = Field(default=None, max_length=20)
+    declared_value: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    lane: Lane | None = None
+    lodged_at: AwareDatetime | None = None
+
+
+class DeclarationOut(ORMModel):
+    id: int
+    shipment_id: int
+    number: str
+    hs_code: str | None
+    declared_value: Decimal | None
+    currency: str | None
+    lane: Lane | None
+    lodged_at: datetime | None
+
+
+class DeclarationLaneUpdate(BaseModel):
+    lane: Lane
+
+
+class ContainerCreate(BaseModel):
+    number: str
+    size_type: str | None = Field(default=None, pattern=r"^[0-9A-Z]{4}$")
+    seal_number: str | None = Field(default=None, max_length=50)
+    package_count: int | None = Field(default=None, ge=0)
+    shipment_id: int | None = None
+
+    @field_validator("number")
+    @classmethod
+    def valid_iso6346(cls, value: str) -> str:
+        value = container_number.normalize(value)
+        if not container_number.is_valid(value):
+            raise ValueError("not a valid ISO 6346 container number")
+        return value
+
+
+class ContainerOut(ORMModel):
+    id: int
+    number: str
+    size_type: str | None
+    seal_number: str | None
+    package_count: int | None
+    shipment_id: int | None
