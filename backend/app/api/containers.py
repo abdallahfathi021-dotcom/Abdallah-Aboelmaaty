@@ -7,9 +7,18 @@ from sqlalchemy.orm import selectinload
 
 from app import container_number
 from app.api.deps import SessionDep
+from app.dwell import StageVisit, build_timeline
 from app.lanes import container_lane
 from app.models import Container, Shipment, Stage, StageEvent
-from app.schemas import ContainerCreate, ContainerOut, StageEventCreate, StageEventOut
+from app.schemas import (
+    ContainerCreate,
+    ContainerOut,
+    StageEventCreate,
+    StageEventOut,
+    StageTotalOut,
+    StageVisitOut,
+    TimelineOut,
+)
 from app.transitions import LoggedEvent, TransitionError, validate_event
 
 router = APIRouter(tags=["containers"])
@@ -108,3 +117,48 @@ def list_stage_events(number: str, session: SessionDep) -> list[StageEvent]:
         .order_by(StageEvent.occurred_at, StageEvent.id)
     )
     return list(session.scalars(query))
+
+
+@router.get("/containers/{number}/timeline", response_model=TimelineOut)
+def get_timeline(number: str, session: SessionDep) -> TimelineOut:
+    """Where the container is now, and how long it spent in each stage."""
+    container = get_container_or_404(session, number)
+    stages = {
+        s.code: s for s in session.scalars(select(Stage).options(selectinload(Stage.department)))
+    }
+    events = [LoggedEvent(e.stage.code, e.event_type, e.occurred_at) for e in container.events]
+    timeline = build_timeline(events, now=datetime.now(UTC))
+    end = timeline.completed_at or timeline.now
+
+    def visit_out(visit: StageVisit) -> StageVisitOut:
+        stage = stages[visit.stage_code]
+        return StageVisitOut(
+            stage_code=stage.code,
+            stage_name=stage.name,
+            department_code=stage.department.code,
+            entered_at=visit.entered_at,
+            exited_at=visit.exited_at,
+            is_open=visit.is_open,
+            dwell_seconds=int(visit.dwell(end).total_seconds()),
+        )
+
+    totals = sorted(timeline.stage_totals.items(), key=lambda item: stages[item[0]].sequence)
+    return TimelineOut(
+        container_number=container.number,
+        lane=container_lane(container),
+        started_at=timeline.started_at,
+        completed_at=timeline.completed_at,
+        elapsed_seconds=int(timeline.elapsed.total_seconds()),
+        waiting_seconds=int(timeline.waiting.total_seconds()),
+        current=[visit_out(v) for v in timeline.current],
+        visits=[visit_out(v) for v in timeline.visits],
+        stage_totals=[
+            StageTotalOut(
+                stage_code=code,
+                stage_name=stages[code].name,
+                total_seconds=int(total.total_seconds()),
+            )
+            for code, total in totals
+        ],
+        as_of=timeline.now,
+    )

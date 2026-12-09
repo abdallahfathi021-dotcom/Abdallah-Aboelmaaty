@@ -114,3 +114,32 @@ class StageEventOut(ORMModel):
     recorded_at: datetime
     outcome: str | None
     notes: str | None
+
+
+class StageVisitOut(BaseModel):
+    stage_code: str
+    stage_name: str
+    department_code: str
+    entered_at: datetime
+    exited_at: datetime | None
+    is_open: bool
+    dwell_seconds: int
+
+
+class StageTotalOut(BaseModel):
+    stage_code: str
+    stage_name: str
+    total_seconds: int
+
+
+class TimelineOut(BaseModel):
+    container_number: str
+    lane: Lane | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    elapsed_seconds: int
+    waiting_seconds: int
+    current: list[StageVisitOut]
+    visits: list[StageVisitOut]
+    stage_totals: list[StageTotalOut]
+    as_of: datetime
