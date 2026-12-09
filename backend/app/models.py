@@ -1,0 +1,151 @@
+"""Database model.
+
+The heart of the system is the stage event log: every time a container enters
+or leaves a stage, one ``StageEvent`` row is written. Everything else (current
+stage, dwell time per stage, KPIs) is derived from that log.
+"""
+
+import enum
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+
+class Lane(enum.StrEnum):
+    """Risk lane assigned to a declaration by customs risk management."""
+
+    GREEN = "green"  # release after payment, no inspection
+    BLUE = "blue"  # low risk, post-release audit
+    YELLOW = "yellow"  # documentary review only
+    RED = "red"  # physical inspection and X-ray
+
+
+class EventType(enum.StrEnum):
+    ENTER = "enter"
+    EXIT = "exit"
+
+
+def _enum(enum_cls: type[enum.Enum], name: str) -> Enum:
+    # Store the lowercase values, not the Python member names.
+    return Enum(enum_cls, name=name, values_callable=lambda e: [m.value for m in e])
+
+
+class Department(Base):
+    """A body or unit that owns one or more stages (customs X-ray, terminal, ...)."""
+
+    __tablename__ = "departments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    name_ar: Mapped[str] = mapped_column(String(200))
+
+    stages: Mapped[list["Stage"]] = relationship(back_populates="department")
+
+
+class Stage(Base):
+    """One step of the container path, in the order it normally happens."""
+
+    __tablename__ = "stages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True)
+    sequence: Mapped[int] = mapped_column(Integer, unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    name_ar: Mapped[str] = mapped_column(String(200))
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"))
+    # Target time a container should spend in this stage. Used later for alerts.
+    target_hours: Mapped[int | None] = mapped_column(Integer)
+    # Stages such as physical inspection and X-ray only apply to the red lane.
+    red_lane_only: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    department: Mapped[Department] = relationship(back_populates="stages")
+
+
+class Shipment(Base):
+    __tablename__ = "shipments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    acid: Mapped[str | None] = mapped_column(String(50), unique=True)
+    bill_of_lading: Mapped[str] = mapped_column(String(50), unique=True)
+    vessel_name: Mapped[str | None] = mapped_column(String(200))
+    expected_arrival_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    actual_arrival_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    containers: Mapped[list["Container"]] = relationship(back_populates="shipment")
+    declarations: Mapped[list["Declaration"]] = relationship(back_populates="shipment")
+
+
+class Declaration(Base):
+    """Customs declaration lodged for a shipment."""
+
+    __tablename__ = "declarations"
+    __table_args__ = (CheckConstraint("declared_value >= 0", name="declared_value_non_negative"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id"), index=True)
+    number: Mapped[str] = mapped_column(String(50), unique=True)
+    hs_code: Mapped[str | None] = mapped_column(String(20))
+    declared_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    currency: Mapped[str | None] = mapped_column(String(3))
+    lane: Mapped[Lane | None] = mapped_column(_enum(Lane, "lane"))
+    lodged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    shipment: Mapped[Shipment] = relationship(back_populates="declarations")
+
+
+class Container(Base):
+    __tablename__ = "containers"
+    __table_args__ = (CheckConstraint("package_count >= 0", name="package_count_non_negative"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # ISO 6346 container number, e.g. "CSQU3054383".
+    number: Mapped[str] = mapped_column(String(11), unique=True)
+    size_type: Mapped[str | None] = mapped_column(String(4))  # ISO size/type code, e.g. "45G1"
+    seal_number: Mapped[str | None] = mapped_column(String(50))
+    package_count: Mapped[int | None] = mapped_column(Integer)
+    shipment_id: Mapped[int | None] = mapped_column(ForeignKey("shipments.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    shipment: Mapped[Shipment | None] = relationship(back_populates="containers")
+    events: Mapped[list["StageEvent"]] = relationship(
+        back_populates="container", order_by="StageEvent.occurred_at"
+    )
+
+
+class StageEvent(Base):
+    """A container entering or leaving a stage at a given moment."""
+
+    __tablename__ = "stage_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    container_id: Mapped[int] = mapped_column(ForeignKey("containers.id"), index=True)
+    stage_id: Mapped[int] = mapped_column(ForeignKey("stages.id"), index=True)
+    event_type: Mapped[EventType] = mapped_column(_enum(EventType, "event_type"))
+    # When it happened in the port, as reported by the department.
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # When it was written to this system.
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    outcome: Mapped[str | None] = mapped_column(String(100))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    container: Mapped[Container] = relationship(back_populates="events")
+    stage: Mapped[Stage] = relationship()
