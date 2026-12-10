@@ -10,6 +10,9 @@ class Settings(BaseSettings):
 
     app_name: str = "Container Path Tracking"
     database_url: str = "postgresql+psycopg://tracking:tracking@localhost:5432/tracking"
+    # IANA time zone of the port. Used to decide what "today" means on the
+    # department dashboards.
+    port_timezone: str = "Africa/Cairo"
 
 
 @lru_cache
