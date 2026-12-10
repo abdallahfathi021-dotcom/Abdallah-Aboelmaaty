@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from app.api import containers, health, reference, shipments
+from app.api import boards, containers, health, reference, shipments
 from app.config import get_settings
 
 
@@ -11,6 +11,7 @@ def create_app() -> FastAPI:
     app.include_router(reference.router)
     app.include_router(shipments.router)
     app.include_router(containers.router)
+    app.include_router(boards.router)
     return app
 
 

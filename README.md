@@ -17,7 +17,7 @@ The 13 stages and the departments that own them come from the study in [`docs/co
 
 ## Status
 
-Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. Next milestones are tracked as GitHub issues.
+Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now) is in place too. Next milestones are tracked as GitHub issues.
 
 ## Project layout
 
@@ -29,6 +29,7 @@ backend/
                         declarations, containers, stage events)
     transitions.py      rules checked before a stage event is accepted
     dwell.py            dwell and waiting time calculation
+    boards.py           department dashboards: open visits and daily counts
     container_number.py ISO 6346 container number validation
     seed_demo.py        synthetic demo data loader
     api/                HTTP endpoints
@@ -88,6 +89,7 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | POST, GET | `/containers`, `/containers/{number}` | Register a container (ISO 6346 number) |
 | POST, GET | `/containers/{number}/events` | Record or list stage enter/exit events |
 | GET | `/containers/{number}/timeline` | Current stage, dwell per stage, waiting and elapsed time |
+| GET | `/departments/{code}/containers` | Department dashboard: containers in its stages now, oldest first, and counts per stage |
 
 Example: record that a container entered X-ray scanning.
 
@@ -98,6 +100,20 @@ curl -X POST localhost:8000/containers/ZZZU0000010/events \
 ```
 
 An event is refused with `409 Conflict` if it would make the path inconsistent: entering a stage the container is already in, leaving one it is not in, going back in time within a stage, X-ray for a non-red-lane container, or anything after gate-out.
+
+### Department dashboard
+
+`GET /departments/{code}/containers` answers "what is waiting on us right now?" for one department. For example, `customs_inspection` sees the red-lane containers in physical inspection, and `customs_xray` sees those that have moved on to the X-ray scan after inspection.
+
+- `containers`: the open stage visits, longest wait first, with lane, entry time, dwell so far, and `over_target` (`null` until the stage has a target time).
+- `stages`: per stage, how many containers are in it now, and how many entered and left during `day`.
+- Query parameters: `lane`, `shipment_id` (both also narrow the counts), `day` (`YYYY-MM-DD`, defaults to today at the port) and `limit`.
+
+"Today" follows the port's time zone, set with `PORT_TIMEZONE` (default `Africa/Cairo`). Counts are of events, so a container that enters the same stage twice in a day counts twice.
+
+```bash
+curl 'localhost:8000/departments/customs_inspection/containers?lane=red'
+```
 
 ## Data
 

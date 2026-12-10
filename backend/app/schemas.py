@@ -1,6 +1,6 @@
 """Request and response bodies for the API."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
@@ -143,3 +143,34 @@ class TimelineOut(BaseModel):
     visits: list[StageVisitOut]
     stage_totals: list[StageTotalOut]
     as_of: datetime
+
+
+class BoardStageOut(BaseModel):
+    stage_code: str
+    stage_name: str
+    stage_name_ar: str
+    target_hours: int | None
+    in_stage_now: int
+    entered_on_day: int
+    left_on_day: int
+
+
+class BoardContainerOut(BaseModel):
+    container_number: str
+    shipment_id: int | None
+    lane: Lane | None
+    stage_code: str
+    entered_at: datetime
+    dwell_seconds: int
+    # None when the stage has no target time yet.
+    over_target: bool | None
+
+
+class DepartmentBoardOut(BaseModel):
+    department: DepartmentOut
+    as_of: datetime
+    day: date
+    timezone: str
+    stages: list[BoardStageOut]
+    total_containers: int
+    containers: list[BoardContainerOut]
