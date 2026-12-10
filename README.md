@@ -99,6 +99,8 @@ curl -X POST localhost:8000/containers/ZZZU0000010/events \
   -d '{"stage_code": "xray_scan", "event_type": "enter", "occurred_at": "2026-03-01T10:00:00+02:00"}'
 ```
 
+An event is refused with `409 Conflict` if it would make the path inconsistent: entering a stage the container is already in, leaving one it is not in, going back in time within a stage, X-ray for a non-red-lane container, or anything after gate-out.
+
 ### Department dashboard
 
 `GET /departments/{code}/containers` answers "what is waiting on us right now?" for one department. For example, `customs_inspection` sees the red-lane containers in physical inspection, and `customs_xray` sees those that have moved on to the X-ray scan after inspection.
@@ -112,8 +114,6 @@ curl -X POST localhost:8000/containers/ZZZU0000010/events \
 ```bash
 curl 'localhost:8000/departments/customs_inspection/containers?lane=red'
 ```
-
-An event is refused with `409 Conflict` if it would make the path inconsistent: entering a stage the container is already in, leaving one it is not in, going back in time within a stage, X-ray for a non-red-lane container, or anything after gate-out.
 
 ## Data
 
