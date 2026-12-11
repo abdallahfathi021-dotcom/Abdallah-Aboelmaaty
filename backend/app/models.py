@@ -62,6 +62,9 @@ class Stage(Base):
     """One step of the container path, in the order it normally happens."""
 
     __tablename__ = "stages"
+    __table_args__ = (
+        CheckConstraint("target_hours IS NULL OR target_hours > 0", name="target_hours_positive"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String(50), unique=True)
@@ -69,7 +72,9 @@ class Stage(Base):
     name: Mapped[str] = mapped_column(String(200))
     name_ar: Mapped[str] = mapped_column(String(200))
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"))
-    # Target time a container should spend in this stage. Used later for alerts.
+    # Target time a container should spend in this stage, set per port with
+    # PATCH /stages/{code}. Empty until there are real measurements; a stage
+    # without a target never raises an over-target alert.
     target_hours: Mapped[int | None] = mapped_column(Integer)
     # Stages such as physical inspection and X-ray only apply to the red lane.
     red_lane_only: Mapped[bool] = mapped_column(Boolean, default=False)

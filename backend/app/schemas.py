@@ -31,6 +31,16 @@ class StageOut(ORMModel):
     red_lane_only: bool
 
 
+# Upper bound only guards against typos (hours entered as minutes and so on).
+MAX_TARGET_HOURS = 24 * 90
+
+
+class StageTargetUpdate(BaseModel):
+    """New target time for a stage. ``null`` removes the target."""
+
+    target_hours: int | None = Field(ge=1, le=MAX_TARGET_HOURS)
+
+
 class ShipmentCreate(BaseModel):
     bill_of_lading: str = Field(min_length=1, max_length=50)
     acid: str | None = Field(default=None, max_length=50)
