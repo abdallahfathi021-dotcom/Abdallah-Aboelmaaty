@@ -15,11 +15,13 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -38,6 +40,11 @@ class Lane(enum.StrEnum):
 class EventType(enum.StrEnum):
     ENTER = "enter"
     EXIT = "exit"
+
+
+class AlertKind(enum.StrEnum):
+    STAGE_OVER_TARGET = "stage_over_target"
+    FREE_STORAGE_ENDING = "free_storage_ending"
 
 
 def _enum(enum_cls: type[enum.Enum], name: str) -> Enum:
@@ -162,3 +169,46 @@ class StageEvent(Base):
     @property
     def department_code(self) -> str:
         return self.stage.department.code
+
+
+class Alert(Base):
+    """A delay the owning department should know about.
+
+    Written by the periodic alert check (``python -m app.alert_job``). An
+    alert is open while ``closed_at`` is empty; at most one alert of a kind is
+    open per container and stage.
+    """
+
+    __tablename__ = "alerts"
+    __table_args__ = (
+        Index(
+            "uq_alerts_open",
+            "kind",
+            "container_id",
+            "stage_id",
+            unique=True,
+            postgresql_where=text("closed_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[AlertKind] = mapped_column(_enum(AlertKind, "alert_kind"))
+    container_id: Mapped[int] = mapped_column(ForeignKey("containers.id"), index=True)
+    stage_id: Mapped[int] = mapped_column(ForeignKey("stages.id"))
+    # Copied from the stage when the alert opens, so history keeps the
+    # department that owned the delay at the time.
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"), index=True)
+    # Entry into the stage (or the yard, for storage) the alert is about.
+    visit_entered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Target deadline, or the end of the free storage period.
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    close_reason: Mapped[str | None] = mapped_column(String(30))
+    # The stage target in force when the alert opened (over-target alerts only).
+    target_hours: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    container: Mapped[Container] = relationship()
+    stage: Mapped[Stage] = relationship()
+    department: Mapped[Department] = relationship()
