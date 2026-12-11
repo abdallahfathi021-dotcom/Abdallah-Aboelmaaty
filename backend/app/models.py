@@ -15,11 +15,13 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -38,6 +40,11 @@ class Lane(enum.StrEnum):
 class EventType(enum.StrEnum):
     ENTER = "enter"
     EXIT = "exit"
+
+
+class AlertKind(enum.StrEnum):
+    STAGE_OVER_TARGET = "stage_over_target"
+    FREE_STORAGE_ENDING = "free_storage_ending"
 
 
 def _enum(enum_cls: type[enum.Enum], name: str) -> Enum:
@@ -62,6 +69,9 @@ class Stage(Base):
     """One step of the container path, in the order it normally happens."""
 
     __tablename__ = "stages"
+    __table_args__ = (
+        CheckConstraint("target_hours IS NULL OR target_hours > 0", name="target_hours_positive"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String(50), unique=True)
@@ -69,7 +79,9 @@ class Stage(Base):
     name: Mapped[str] = mapped_column(String(200))
     name_ar: Mapped[str] = mapped_column(String(200))
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"))
-    # Target time a container should spend in this stage. Used later for alerts.
+    # Target time a container should spend in this stage, set per port with
+    # PATCH /stages/{code}. Empty until there are real measurements; a stage
+    # without a target never raises an over-target alert.
     target_hours: Mapped[int | None] = mapped_column(Integer)
     # Stages such as physical inspection and X-ray only apply to the red lane.
     red_lane_only: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -157,3 +169,46 @@ class StageEvent(Base):
     @property
     def department_code(self) -> str:
         return self.stage.department.code
+
+
+class Alert(Base):
+    """A delay the owning department should know about.
+
+    Written by the periodic alert check (``python -m app.alert_job``). An
+    alert is open while ``closed_at`` is empty; at most one alert of a kind is
+    open per container and stage.
+    """
+
+    __tablename__ = "alerts"
+    __table_args__ = (
+        Index(
+            "uq_alerts_open",
+            "kind",
+            "container_id",
+            "stage_id",
+            unique=True,
+            postgresql_where=text("closed_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[AlertKind] = mapped_column(_enum(AlertKind, "alert_kind"))
+    container_id: Mapped[int] = mapped_column(ForeignKey("containers.id"), index=True)
+    stage_id: Mapped[int] = mapped_column(ForeignKey("stages.id"))
+    # Copied from the stage when the alert opens, so history keeps the
+    # department that owned the delay at the time.
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"), index=True)
+    # Entry into the stage (or the yard, for storage) the alert is about.
+    visit_entered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Target deadline, or the end of the free storage period.
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    close_reason: Mapped[str | None] = mapped_column(String(30))
+    # The stage target in force when the alert opened (over-target alerts only).
+    target_hours: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    container: Mapped[Container] = relationship()
+    stage: Mapped[Stage] = relationship()
+    department: Mapped[Department] = relationship()

@@ -18,3 +18,29 @@ def test_every_stage_has_an_owning_department(client):
     departments = {d["code"] for d in client.get("/departments").json()}
     for stage in client.get("/stages").json():
         assert stage["department"]["code"] in departments
+
+
+def test_stages_start_without_targets(client):
+    assert all(s["target_hours"] is None for s in client.get("/stages").json())
+
+
+def test_set_and_clear_a_stage_target(client):
+    response = client.patch("/stages/xray_scan", json={"target_hours": 6})
+    assert response.status_code == 200, response.text
+    assert response.json()["target_hours"] == 6
+    xray = next(s for s in client.get("/stages").json() if s["code"] == "xray_scan")
+    assert xray["target_hours"] == 6
+
+    response = client.patch("/stages/xray_scan", json={"target_hours": None})
+    assert response.status_code == 200
+    assert response.json()["target_hours"] is None
+
+
+def test_stage_target_must_be_positive_and_present(client):
+    assert client.patch("/stages/xray_scan", json={"target_hours": 0}).status_code == 422
+    assert client.patch("/stages/xray_scan", json={"target_hours": -2}).status_code == 422
+    assert client.patch("/stages/xray_scan", json={}).status_code == 422
+
+
+def test_unknown_stage_target_is_404(client):
+    assert client.patch("/stages/no_such_stage", json={"target_hours": 4}).status_code == 404

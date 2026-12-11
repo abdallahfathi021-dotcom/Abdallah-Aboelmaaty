@@ -1,0 +1,105 @@
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+
+from app.alert_job import run_check, storage_policy
+from app.alerts import StoragePolicy
+from app.config import Settings
+from app.models import Alert, AlertKind
+from tests.helpers import create_container, create_shipment, record, set_lane
+
+T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
+H = timedelta(hours=1)
+D = timedelta(days=1)
+
+
+def red_container(client) -> str:
+    shipment = create_shipment(client)
+    set_lane(client, shipment["id"], "red")
+    return create_container(client, shipment_id=shipment["id"])["number"]
+
+
+def alerts(session) -> list[Alert]:
+    session.expire_all()
+    return list(session.scalars(select(Alert).order_by(Alert.id)))
+
+
+def test_over_target_alert_opens_once_and_closes_when_the_stage_ends(client, session):
+    number = red_container(client)
+    client.patch("/stages/physical_inspection", json={"target_hours": 4})
+    assert record(client, number, "physical_inspection", "enter", T0).status_code == 201
+
+    assert run_check(session, T0 + 3 * H, None).opened == 0
+    result = run_check(session, T0 + 6 * H, None)
+    assert (result.opened, result.closed) == (1, 0)
+    # A second run changes nothing.
+    assert run_check(session, T0 + 7 * H, None).opened == 0
+
+    (alert,) = alerts(session)
+    assert alert.kind is AlertKind.STAGE_OVER_TARGET
+    assert alert.stage.code == "physical_inspection"
+    assert alert.department.code == "customs_inspection"
+    assert alert.opened_at == T0 + 4 * H
+    assert alert.target_hours == 4
+    assert alert.closed_at is None
+
+    record(client, number, "physical_inspection", "exit", T0 + 8 * H)
+    assert run_check(session, T0 + 9 * H, None).closed == 1
+    (alert,) = alerts(session)
+    assert alert.closed_at == T0 + 8 * H
+    assert alert.close_reason == "left_stage"
+
+
+def test_xray_after_inspection_gets_its_own_alert(client, session):
+    number = red_container(client)
+    client.patch("/stages/physical_inspection", json={"target_hours": 4})
+    client.patch("/stages/xray_scan", json={"target_hours": 2})
+    record(client, number, "physical_inspection", "enter", T0)
+    run_check(session, T0 + 5 * H, None)
+    record(client, number, "physical_inspection", "exit", T0 + 6 * H)
+    record(client, number, "xray_scan", "enter", T0 + 7 * H)
+    run_check(session, T0 + 10 * H, None)
+
+    inspection, xray = alerts(session)
+    assert inspection.closed_at == T0 + 6 * H
+    assert xray.stage.code == "xray_scan"
+    assert xray.department.code == "customs_xray"
+    assert xray.closed_at is None
+
+
+def test_removing_a_target_closes_its_open_alerts(client, session):
+    number = red_container(client)
+    client.patch("/stages/valuation", json={"target_hours": 1})
+    record(client, number, "valuation", "enter", T0)
+    run_check(session, T0 + 2 * H, None)
+    client.patch("/stages/valuation", json={"target_hours": None})
+    run_check(session, T0 + 3 * H, None)
+    (alert,) = alerts(session)
+    assert (alert.closed_at, alert.close_reason) == (T0 + 3 * H, "no_longer_due")
+
+
+def test_free_storage_alert_lives_until_gate_out(client, session):
+    number = create_container(client)["number"]
+    policy = StoragePolicy(free_days=3, warning_days=1)
+    record(client, number, "discharge_and_yard", "enter", T0)
+    record(client, number, "discharge_and_yard", "exit", T0 + 10 * H)
+
+    assert run_check(session, T0 + 1 * D, policy).opened == 0
+    assert run_check(session, T0 + 2 * D + H, policy).opened == 1
+    (alert,) = alerts(session)
+    assert alert.kind is AlertKind.FREE_STORAGE_ENDING
+    assert alert.department.code == "terminal_operator"
+    assert alert.due_at == T0 + 3 * D
+
+    record(client, number, "gate_out", "enter", T0 + 4 * D)
+    record(client, number, "gate_out", "exit", T0 + 4 * D + H)
+    assert run_check(session, T0 + 5 * D, policy).closed == 1
+    (alert,) = alerts(session)
+    assert (alert.closed_at, alert.close_reason) == (T0 + 4 * D + H, "gated_out")
+
+
+def test_storage_policy_from_settings():
+    assert storage_policy(Settings(free_storage_days=0)) is None
+    assert storage_policy(Settings(free_storage_days=5, storage_warning_days=2)) == (
+        StoragePolicy(5, 2)
+    )
