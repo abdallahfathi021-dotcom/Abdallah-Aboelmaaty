@@ -17,7 +17,7 @@ The 13 stages and the departments that own them come from the study in [`docs/co
 
 ## Status
 
-Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now) is in place too. Next milestones are tracked as GitHub issues.
+Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now) and delay alerts (over a stage's target time, or close to the end of free storage) are in place too. Next milestones are tracked as GitHub issues.
 
 ## Project layout
 
@@ -30,6 +30,8 @@ backend/
     transitions.py      rules checked before a stage event is accepted
     dwell.py            dwell and waiting time calculation
     boards.py           department dashboards: open visits and daily counts
+    alerts.py           when a delay alert is due, opened and closed
+    alert_job.py        periodic alert check (python -m app.alert_job)
     container_number.py ISO 6346 container number validation
     seed_demo.py        synthetic demo data loader
     api/                HTTP endpoints
@@ -83,6 +85,7 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | --- | --- | --- |
 | GET | `/health` | Liveness check |
 | GET | `/departments`, `/stages` | Reference data: departments and the 13 stages in order |
+| PATCH | `/stages/{code}` | Set or clear the stage's target hours at this port |
 | POST, GET | `/shipments`, `/shipments/{id}` | Register a shipment (bill of lading, ACID, vessel) |
 | POST, GET | `/shipments/{id}/declarations` | Lodge a customs declaration |
 | PATCH | `/declarations/{id}/lane` | Record the risk lane: green, blue, yellow or red |
@@ -90,6 +93,7 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | POST, GET | `/containers/{number}/events` | Record or list stage enter/exit events |
 | GET | `/containers/{number}/timeline` | Current stage, dwell per stage, waiting and elapsed time |
 | GET | `/departments/{code}/containers` | Department dashboard: containers in its stages now, oldest first, and counts per stage |
+| GET | `/alerts` | Delay alerts, filtered by department, status and kind |
 
 Example: record that a container entered X-ray scanning.
 
@@ -113,6 +117,37 @@ An event is refused with `409 Conflict` if it would make the path inconsistent: 
 
 ```bash
 curl 'localhost:8000/departments/customs_inspection/containers?lane=red'
+```
+
+### Delay alerts
+
+A periodic check opens an alert when a delay should reach the department that owns it, before the importer has to chase it:
+
+- `stage_over_target`: a container has been in a stage longer than the stage's target. The alert opens at the moment the target was crossed and closes when the container leaves the stage. Physical inspection and the X-ray scan have separate targets, so a slow inspection is never charged to X-ray.
+- `free_storage_ending`: the free storage period, counted from the container's first entry into the terminal yard, ends within `STORAGE_WARNING_DAYS` (default 1) or has already ended, and the container has not left the port. It belongs to the terminal operator and closes at gate-out.
+
+Stage targets start empty, and a stage without a target never raises an alert. Set them per port once there are real measurements:
+
+```bash
+curl -X PATCH localhost:8000/stages/xray_scan \
+  -H 'Content-Type: application/json' -d '{"target_hours": 6}'
+```
+
+Run the check from cron or a scheduler, or keep it running:
+
+```bash
+python -m app.alert_job          # one check
+python -m app.alert_job --loop   # every ALERT_CHECK_INTERVAL_SECONDS (default 300)
+```
+
+The check is derived entirely from the event log, so running it again changes nothing, and a run that was missed catches up on the next one. Raising or removing a target closes the alerts that are no longer due.
+
+`FREE_STORAGE_DAYS` defaults to 3, the average grace period cited in the study. Check it against the terminal's current tariff, or set it to 0 to turn the storage alert off.
+
+`GET /alerts` lists open alerts oldest first. Filter with `department` (code), `status` (`open`, `closed` or `all`) and `kind`. Alerts are only stored and listed for now; email or in-app delivery comes later.
+
+```bash
+curl 'localhost:8000/alerts?department=customs_xray'
 ```
 
 ## Data
