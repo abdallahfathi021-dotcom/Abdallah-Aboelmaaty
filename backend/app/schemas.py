@@ -2,11 +2,12 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from app import container_number
-from app.models import EventType, Lane
+from app.models import AlertKind, EventType, Lane
 
 
 class ORMModel(BaseModel):
@@ -184,3 +185,18 @@ class DepartmentBoardOut(BaseModel):
     stages: list[BoardStageOut]
     total_containers: int
     containers: list[BoardContainerOut]
+
+
+class AlertOut(BaseModel):
+    id: int
+    kind: AlertKind
+    status: Literal["open", "closed"]
+    container_number: str
+    stage_code: str
+    department_code: str
+    visit_entered_at: datetime
+    due_at: datetime
+    opened_at: datetime
+    closed_at: datetime | None
+    close_reason: str | None
+    target_hours: int | None
