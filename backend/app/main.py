@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from app.api import alerts, boards, containers, health, reference, shipments
+from app.api import alerts, boards, containers, health, kpis, reference, shipments
 from app.config import get_settings
 
 
@@ -13,6 +13,7 @@ def create_app() -> FastAPI:
     app.include_router(containers.router)
     app.include_router(boards.router)
     app.include_router(alerts.router)
+    app.include_router(kpis.router)
     return app
 
 
