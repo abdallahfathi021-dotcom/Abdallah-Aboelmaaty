@@ -17,7 +17,7 @@ The 13 stages and the departments that own them come from the study in [`docs/co
 
 ## Status
 
-Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now) and delay alerts (over a stage's target time, or close to the end of free storage) are in place too. Next milestones are tracked as GitHub issues.
+Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now), delay alerts (over a stage's target time, or close to the end of free storage) and the release-time KPI report are in place too. Next milestones are tracked as GitHub issues.
 
 ## Project layout
 
@@ -32,6 +32,7 @@ backend/
     boards.py           department dashboards: open visits and daily counts
     alerts.py           when a delay alert is due, opened and closed
     alert_job.py        periodic alert check (python -m app.alert_job)
+    kpis.py             release-time KPIs: median and 90th percentile
     container_number.py ISO 6346 container number validation
     seed_demo.py        synthetic demo data loader
     api/                HTTP endpoints
@@ -94,6 +95,7 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | GET | `/containers/{number}/timeline` | Current stage, dwell per stage, waiting and elapsed time |
 | GET | `/departments/{code}/containers` | Department dashboard: containers in its stages now, oldest first, and counts per stage |
 | GET | `/alerts` | Delay alerts, filtered by department, status and kind |
+| GET | `/kpis/release-times`, `/kpis/release-times.csv` | Release-time KPIs for a date range, by stage, department and lane |
 
 Example: record that a container entered X-ray scanning.
 
@@ -148,6 +150,32 @@ The check is derived entirely from the event log, so running it again changes no
 
 ```bash
 curl 'localhost:8000/alerts?department=customs_xray'
+```
+
+### Release-time KPIs
+
+`GET /kpis/release-times` gives the KPIs proposed in the study for a period, so they can be reviewed every week. Each one is a median and a 90th percentile over the containers measured, so a handful of very slow containers does not hide what usually happens. Like the WCO Time Release Study, each measure runs between two fixed, recorded points:
+
+| Measure | From | To | Counted in the period of |
+| --- | --- | --- | --- |
+| `total_release` | first entry into `discharge_and_yard` | exit from `gate_out` | gate-out |
+| `customs_release` | the declaration was lodged (`lodged_at`, or else entry into `pre_arrival_declaration`) | exit from `customs_release` (permit issued) | the permit |
+| `post_release` | exit from `customs_release` | exit from `gate_out` | gate-out |
+| `waiting` | time inside the total release window when the container was in no stage | | gate-out |
+| `stages`, `departments` | entry into a stage | exit from it, one value per visit | the exit |
+
+- `lanes`: for the containers that gated out in the period, how many were in each lane, their share, and their total release time. `lane: null` means no lane was recorded.
+- `over_target_now`: how many containers are in a stage longer than its target right now, per stage, per department and in total. It is a snapshot at the time of the request, not part of the period.
+- Query parameters: `start` and `end` are port days, both included (default: the seven days up to today; at most 366 days). `lane` limits the whole report to one lane.
+- Times are in seconds. Percentiles use linear interpolation, the same as PostgreSQL's `percentile_cont` and most spreadsheets.
+- Because the declaration is usually lodged before the vessel arrives, `customs_release` can be longer than `total_release`, which starts at discharge.
+
+Physical inspection and the X-ray scan are separate stages owned by separate departments, so the report shows each one's time on its own; the gap between them counts as waiting.
+
+`GET /kpis/release-times.csv` returns the same report as a CSV file, one row per measure, with times in hours, ready for a spreadsheet:
+
+```bash
+curl -OJ 'localhost:8000/kpis/release-times.csv?start=2026-03-01&end=2026-03-07'
 ```
 
 ## Data
