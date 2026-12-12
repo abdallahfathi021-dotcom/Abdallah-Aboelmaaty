@@ -200,3 +200,55 @@ class AlertOut(BaseModel):
     closed_at: datetime | None
     close_reason: str | None
     target_hours: int | None
+
+
+class KpiSummaryOut(BaseModel):
+    """Median and 90th percentile, in seconds. Both are null when count is 0."""
+
+    count: int
+    median_seconds: int | None
+    p90_seconds: int | None
+
+
+class KpiStageOut(BaseModel):
+    stage_code: str
+    stage_name: str
+    stage_name_ar: str
+    department_code: str
+    target_hours: int | None
+    # Finished visits that ended in the period.
+    visits: KpiSummaryOut
+    # Containers in the stage longer than its target right now.
+    over_target_now: int
+
+
+class KpiDepartmentOut(BaseModel):
+    department_code: str
+    department_name: str
+    department_name_ar: str
+    visits: KpiSummaryOut
+    over_target_now: int
+
+
+class KpiLaneOut(BaseModel):
+    # Null for containers whose lane has not been recorded.
+    lane: Lane | None
+    containers: int
+    share: float
+    total_release: KpiSummaryOut
+
+
+class KpiReportOut(BaseModel):
+    start: date
+    end: date
+    timezone: str
+    lane: Lane | None
+    as_of: datetime
+    total_release: KpiSummaryOut
+    customs_release: KpiSummaryOut
+    post_release: KpiSummaryOut
+    waiting: KpiSummaryOut
+    stages: list[KpiStageOut]
+    departments: list[KpiDepartmentOut]
+    lanes: list[KpiLaneOut]
+    over_target_now: int

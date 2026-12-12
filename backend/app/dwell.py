@@ -60,7 +60,7 @@ def build_visits(events: Iterable[LoggedEvent]) -> list[StageVisit]:
     return sorted(visits, key=lambda v: v.entered_at)
 
 
-def _covered(intervals: list[tuple[datetime, datetime]]) -> timedelta:
+def covered(intervals: list[tuple[datetime, datetime]]) -> timedelta:
     """Total length of the union of the intervals."""
     covered = timedelta()
     current_start: datetime | None = None
@@ -91,7 +91,7 @@ def build_timeline(events: Iterable[LoggedEvent], now: datetime) -> Timeline:
     elapsed = max(end - started_at, timedelta())
 
     intervals = [(v.entered_at, min(v.exited_at or end, end)) for v in visits]
-    waiting = max(elapsed - _covered(intervals), timedelta())
+    waiting = max(elapsed - covered(intervals), timedelta())
 
     totals: dict[str, timedelta] = {}
     for visit in visits:
