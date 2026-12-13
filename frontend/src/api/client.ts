@@ -1,0 +1,68 @@
+import type { Container, Department, DepartmentBoard, Lane, Stage, Timeline } from "./types";
+
+// Requests go to /api, which the Vite dev and preview servers forward to the
+// backend (see vite.config.ts). VITE_API_BASE overrides it for other setups.
+const API_BASE: string = import.meta.env.VITE_API_BASE ?? "/api";
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) {
+    let message = response.statusText;
+    try {
+      const body: unknown = await response.json();
+      if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
+        message = body.detail;
+      }
+    } catch {
+      // Not a JSON error body; keep the status text.
+    }
+    throw new ApiError(response.status, message);
+  }
+  return (await response.json()) as T;
+}
+
+export function getStages(signal?: AbortSignal): Promise<Stage[]> {
+  return getJson("/stages", signal);
+}
+
+export function getDepartments(signal?: AbortSignal): Promise<Department[]> {
+  return getJson("/departments", signal);
+}
+
+export function getContainer(number: string, signal?: AbortSignal): Promise<Container> {
+  return getJson(`/containers/${encodeURIComponent(number)}`, signal);
+}
+
+export function getTimeline(number: string, signal?: AbortSignal): Promise<Timeline> {
+  return getJson(`/containers/${encodeURIComponent(number)}/timeline`, signal);
+}
+
+export interface BoardFilters {
+  lane?: Lane;
+  day?: string;
+}
+
+export function getDepartmentBoard(
+  code: string,
+  filters: BoardFilters = {},
+  signal?: AbortSignal,
+): Promise<DepartmentBoard> {
+  const params = new URLSearchParams();
+  if (filters.lane) params.set("lane", filters.lane);
+  if (filters.day) params.set("day", filters.day);
+  const query = params.size > 0 ? `?${params.toString()}` : "";
+  return getJson(`/departments/${encodeURIComponent(code)}/containers${query}`, signal);
+}
