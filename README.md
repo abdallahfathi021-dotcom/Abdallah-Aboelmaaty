@@ -17,7 +17,7 @@ The 13 stages and the departments that own them come from the study in [`docs/co
 
 ## Status
 
-Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now), delay alerts (over a stage's target time, or close to the end of free storage) and the release-time KPI report are in place too. Next milestones are tracked as GitHub issues.
+Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now), delay alerts (over a stage's target time, or close to the end of free storage), the release-time KPI report and a React frontend (container timeline and department views, in Arabic and English) are in place too. Next milestones are tracked as GitHub issues.
 
 ## Project layout
 
@@ -38,6 +38,9 @@ backend/
     api/                HTTP endpoints
   migrations/           Alembic migrations (schema and reference stages)
   tests/                pytest suite, runs against PostgreSQL
+frontend/               React + TypeScript web app (Vite)
+  src/pages/            container search, timeline, department views
+  src/i18n/             Arabic and English text, right-to-left switch
 docs/                   background study
 ```
 
@@ -68,6 +71,25 @@ uvicorn app.main:app --reload
 
 The interactive API docs are then at http://localhost:8000/docs.
 
+### Frontend
+
+Requirements: Node.js 22.12 or newer. With the API running on port 8000:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open http://localhost:5173. The dev server forwards `/api/...` to the backend, so the backend needs no CORS setup; point it elsewhere with `API_URL=http://host:port npm run dev`.
+
+- **Find a container** (`/`): type a container number; it is checked (ISO 6346 check digit) before the API is called.
+- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 13 stages in the port's order with the time spent in each visit. Physical inspection and X-ray show as "not needed" for lanes other than red.
+- **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute.
+- **Arabic and English**: the button at the top switches language and direction (right to left in Arabic), and the choice is remembered in the browser. Stage and department names come from the API in both languages. Times are shown in the port's time zone (`VITE_PORT_TIMEZONE`, default `Africa/Cairo`), with Latin digits in both languages.
+
+Run `python -m app.seed_demo` first to have synthetic containers to look at.
+
 ### Tests and lint
 
 ```bash
@@ -76,7 +98,14 @@ pytest
 ruff check . && ruff format --check .
 ```
 
-The tests use the `tracking_test` database (override with `TEST_DATABASE_URL`). They build the schema by running the migrations, so the migrations are tested too, and each test is rolled back.
+Frontend:
+
+```bash
+cd frontend
+npm run lint && npm run typecheck && npm test
+```
+
+The backend tests use the `tracking_test` database (override with `TEST_DATABASE_URL`). They build the schema by running the migrations, so the migrations are tested too, and each test is rolled back.
 
 CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 

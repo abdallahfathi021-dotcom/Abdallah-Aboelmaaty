@@ -1,0 +1,338 @@
+/* Logical properties (inline-start, padding-inline...) so the same rules
+   work left-to-right in English and right-to-left in Arabic. */
+
+:root {
+  --fg: #1d2430;
+  --muted: #5b6575;
+  --line: #d9dee6;
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --accent: #1f5fa8;
+  --warn-bg: #fff4e0;
+  --warn-fg: #8a4b00;
+  --error-bg: #fdecec;
+  --error-fg: #9b1c1c;
+  font-family: system-ui, "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-inline-size: 72rem;
+  margin-inline: auto;
+  padding: 1rem 1.25rem 2rem;
+}
+
+footer {
+  text-align: center;
+  padding-block: 1rem;
+  font-size: 0.85rem;
+}
+
+a {
+  color: var(--accent);
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  border-radius: 6px;
+  padding: 0.4rem 0.9rem;
+  cursor: pointer;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.mono {
+  font-family: ui-monospace, "Cascadia Mono", Menlo, monospace;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.75rem 1.25rem;
+  background: var(--card);
+  border-block-end: 1px solid var(--line);
+}
+
+.topbar .brand {
+  font-weight: 700;
+}
+
+.topbar nav {
+  display: flex;
+  gap: 1rem;
+  flex: 1;
+}
+
+.topbar nav a {
+  text-decoration: none;
+}
+
+.topbar nav a.active {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.topbar .language {
+  background: transparent;
+  color: var(--accent);
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.search-row {
+  display: flex;
+  gap: 0.5rem;
+  margin-block-start: 0.25rem;
+}
+
+.search-row input {
+  flex: 0 1 18rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  letter-spacing: 0.05em;
+}
+
+.field-error,
+.error {
+  color: var(--error-fg);
+}
+
+.error {
+  background: var(--error-bg);
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+}
+
+.warning {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.lane {
+  display: inline-block;
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  border: 1px solid var(--line);
+}
+
+.lane-green {
+  background: #e3f5e8;
+  border-color: #7cc492;
+}
+
+.lane-blue {
+  background: #e3eefc;
+  border-color: #7ea9e6;
+}
+
+.lane-yellow {
+  background: #fff6cc;
+  border-color: #e0c349;
+}
+
+.lane-red {
+  background: #fde4e4;
+  border-color: #e08a8a;
+}
+
+.path {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-inline-start: 3px solid var(--line);
+}
+
+.step {
+  padding-block: 0.5rem;
+  padding-inline-start: 1rem;
+  position: relative;
+}
+
+.step::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -0.5rem;
+  inset-block-start: 0.85rem;
+  inline-size: 0.8rem;
+  block-size: 0.8rem;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.step-done::before {
+  background: #3d8b55;
+}
+
+.step-current::before {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px #cfe0f5;
+}
+
+.step-skipped {
+  opacity: 0.55;
+}
+
+.step-head {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.step-seq {
+  color: var(--muted);
+  min-inline-size: 1.5rem;
+}
+
+.step-name {
+  font-weight: 600;
+}
+
+.step-status {
+  font-size: 0.8rem;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  background: #eef0f3;
+}
+
+.status-current {
+  background: #cfe0f5;
+}
+
+.step-meta,
+.visits {
+  font-size: 0.9rem;
+  padding-inline-start: 2.1rem;
+}
+
+.visits {
+  margin: 0.2rem 0 0;
+}
+
+.current {
+  list-style: none;
+  padding: 0;
+}
+
+.departments {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.departments li {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+}
+
+.filters {
+  display: flex;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+  margin-block: 0.5rem 1rem;
+}
+
+.filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.9rem;
+}
+
+.stage-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.75rem;
+}
+
+.stage-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+}
+
+.stage-card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.stage-card dl {
+  margin: 0;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.stage-card dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.stage-card dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  background: var(--card);
+}
+
+th,
+td {
+  text-align: start;
+  padding: 0.45rem 0.6rem;
+  border-block-end: 1px solid var(--line);
+}
+
+tr.over-target {
+  background: var(--warn-bg);
+}

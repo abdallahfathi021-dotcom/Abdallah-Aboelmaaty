@@ -1,0 +1,118 @@
+import { screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { Timeline } from "../api/types";
+import { CONTAINER, STAGES } from "../test/fixtures";
+import { mockApi, renderAt } from "../test/render";
+import { TimelinePage } from "./TimelinePage";
+
+const HOUR = 3600;
+
+const IN_XRAY: Timeline = {
+  container_number: CONTAINER,
+  lane: "red",
+  started_at: "2026-03-01T06:00:00Z",
+  completed_at: null,
+  elapsed_seconds: 10 * HOUR,
+  waiting_seconds: 1 * HOUR,
+  current: [
+    {
+      stage_code: "xray_scan",
+      stage_name: "X-ray scan",
+      department_code: "customs_xray",
+      entered_at: "2026-03-01T13:00:00Z",
+      exited_at: null,
+      is_open: true,
+      dwell_seconds: 3 * HOUR,
+    },
+  ],
+  visits: [
+    {
+      stage_code: "physical_inspection",
+      stage_name: "Physical inspection and sampling",
+      department_code: "customs_inspection",
+      entered_at: "2026-03-01T06:00:00Z",
+      exited_at: "2026-03-01T12:00:00Z",
+      is_open: false,
+      dwell_seconds: 6 * HOUR,
+    },
+    {
+      stage_code: "xray_scan",
+      stage_name: "X-ray scan",
+      department_code: "customs_xray",
+      entered_at: "2026-03-01T13:00:00Z",
+      exited_at: null,
+      is_open: true,
+      dwell_seconds: 3 * HOUR,
+    },
+  ],
+  stage_totals: [
+    { stage_code: "physical_inspection", stage_name: "", total_seconds: 6 * HOUR },
+    { stage_code: "xray_scan", stage_name: "", total_seconds: 3 * HOUR },
+  ],
+  as_of: "2026-03-01T16:00:00Z",
+};
+
+function mockTimeline(timeline: Timeline | null) {
+  return mockApi({
+    "/stages": { body: STAGES },
+    [`/containers/${CONTAINER}/timeline`]:
+      timeline === null
+        ? { status: 404, body: { detail: "container not found" } }
+        : { body: timeline },
+  });
+}
+
+describe("TimelinePage", () => {
+  it("shows where the container is now and the department holding it", async () => {
+    mockTimeline(IN_XRAY);
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+
+    expect(await screen.findByRole("heading", { name: `Container ${CONTAINER}` })).toBeVisible();
+    const whereNow = screen.getByRole("heading", { name: "Where it is now" }).parentElement!;
+    expect(whereNow).toHaveTextContent("X-ray scan");
+    expect(whereNow).toHaveTextContent("Department: Customs: X-ray scanning");
+    expect(screen.getByText("Red")).toBeVisible();
+  });
+
+  it("lists the path in order, with inspection done before the X-ray scan", async () => {
+    mockTimeline(IN_XRAY);
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+
+    const steps = await screen.findAllByRole("listitem");
+    const path = steps.filter((li) => li.classList.contains("step"));
+    const names = path.map((li) => li.querySelector(".step-name")?.textContent);
+    expect(names.indexOf("Physical inspection and sampling")).toBeLessThan(
+      names.indexOf("X-ray scan"),
+    );
+    const inspection = path.find((li) => li.textContent?.includes("Physical inspection"))!;
+    expect(inspection).toHaveTextContent("Done");
+    expect(inspection).toHaveTextContent(/Time in stage: 6 hrs?/);
+    const xray = path.find((li) => li.textContent?.includes("X-ray scan"))!;
+    expect(xray).toHaveTextContent("In progress");
+    expect(xray).toHaveTextContent("still there");
+  });
+
+  it("says when the container is between stages", async () => {
+    mockTimeline({ ...IN_XRAY, current: [] });
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+    expect(await screen.findByText("Between stages, nobody is working on it")).toBeVisible();
+  });
+
+  it("explains an unknown container", async () => {
+    mockTimeline(null);
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      `Container ${CONTAINER} is not registered.`,
+    );
+  });
+
+  it("uses Arabic names and right-to-left layout in Arabic", async () => {
+    mockTimeline(IN_XRAY);
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />, "ar");
+
+    expect(await screen.findByRole("heading", { name: `الحاوية ${CONTAINER}` })).toBeVisible();
+    expect(screen.getAllByText("الفحص بالأشعة").length).toBeGreaterThan(0);
+    expect(document.documentElement).toHaveAttribute("dir", "rtl");
+    expect(document.documentElement).toHaveAttribute("lang", "ar");
+  });
+});
