@@ -5,8 +5,8 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import SessionDep
-from app.models import Alert, AlertKind, Department
+from app.api.deps import CurrentUser, SessionDep
+from app.models import Alert, AlertKind, Department, UserRole
 from app.schemas import AlertOut
 
 router = APIRouter(tags=["alerts"])
@@ -21,6 +21,7 @@ class AlertStatus(StrEnum):
 @router.get("/alerts", response_model=list[AlertOut])
 def list_alerts(
     session: SessionDep,
+    user: CurrentUser,
     department: Annotated[str | None, Query(description="Department code")] = None,
     status_: Annotated[AlertStatus, Query(alias="status")] = AlertStatus.OPEN,
     kind: AlertKind | None = None,
@@ -30,8 +31,15 @@ def list_alerts(
     """Delay alerts raised by the periodic check, oldest first.
 
     Open alerts are what a department should act on now. Closed alerts are
-    kept as history.
+    kept as history. Supervisors and admins see every department's alerts;
+    a department user sees only their own department's.
     """
+    if user.role is UserRole.DEPARTMENT:
+        if department is not None and department != user.department_code:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "you can only see your own department's alerts"
+            )
+        department = user.department_code
     query = select(Alert).options(
         selectinload(Alert.container), selectinload(Alert.stage), selectinload(Alert.department)
     )

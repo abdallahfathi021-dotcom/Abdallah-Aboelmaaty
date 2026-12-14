@@ -125,6 +125,8 @@ class StageEventOut(ORMModel):
     recorded_at: datetime
     outcome: str | None
     notes: str | None
+    # Username of whoever recorded it; empty for events from before logins.
+    recorded_by: str | None = Field(validation_alias="recorded_by_username")
 
 
 class StageVisitOut(BaseModel):

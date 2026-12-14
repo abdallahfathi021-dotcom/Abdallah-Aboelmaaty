@@ -91,35 +91,42 @@ def make_user(session):
 
 
 @pytest.fixture
-def anon_client(session):
-    """A client that is not signed in."""
-    app = create_app()
-    app.dependency_overrides[get_session] = lambda: session
-    with TestClient(app) as client:
-        yield client
-
-
-@pytest.fixture
-def client(anon_client, make_user):
-    """A client signed in as an admin, who may record events for any stage."""
-    _, headers = make_user(UserRole.ADMIN)
-    anon_client.headers.update(headers)
-    return anon_client
-
-
-@pytest.fixture
-def as_user(session, make_user):
-    """A separate client signed in as a new user: ``as_user("department", "customs_xray")``."""
+def new_client(session):
+    """Make test clients that share the test's database session."""
     clients = []
 
-    def make(role: UserRole | str, department: str | None = None) -> TestClient:
-        _, headers = make_user(role, department)
+    def make(headers: dict | None = None) -> TestClient:
         app = create_app()
         app.dependency_overrides[get_session] = lambda: session
         client = TestClient(app, headers=headers)
+        client.__enter__()
         clients.append(client)
         return client
 
     yield make
     for client in clients:
-        client.close()
+        client.__exit__(None, None, None)
+
+
+@pytest.fixture
+def anon_client(new_client):
+    """A client that is not signed in."""
+    return new_client()
+
+
+@pytest.fixture
+def client(new_client, make_user):
+    """A client signed in as an admin, who may record events for any stage."""
+    _, headers = make_user(UserRole.ADMIN)
+    return new_client(headers)
+
+
+@pytest.fixture
+def as_user(new_client, make_user):
+    """A client signed in as a new user: ``as_user("department", "customs_xray")``."""
+
+    def make(role: UserRole | str, department: str | None = None) -> TestClient:
+        _, headers = make_user(role, department)
+        return new_client(headers)
+
+    return make

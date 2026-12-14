@@ -50,5 +50,8 @@ def require_role(*roles: UserRole) -> Callable[[User], User]:
     return check
 
 
+# Department users register shipments, containers and declarations, and
+# record stage events; admins may too, to correct mistakes.
+RecorderUser = Annotated[User, Depends(require_role(UserRole.DEPARTMENT, UserRole.ADMIN))]
 AdminUser = Annotated[User, Depends(require_role(UserRole.ADMIN))]
 SupervisorUser = Annotated[User, Depends(require_role(UserRole.SUPERVISOR, UserRole.ADMIN))]
