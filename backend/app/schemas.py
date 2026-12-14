@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from app import container_number
-from app.models import AlertKind, EventType, Lane
+from app.models import AlertKind, EventType, Lane, UserRole
 
 
 class ORMModel(BaseModel):
@@ -125,6 +125,8 @@ class StageEventOut(ORMModel):
     recorded_at: datetime
     outcome: str | None
     notes: str | None
+    # Username of whoever recorded it; empty for events from before logins.
+    recorded_by: str | None = Field(validation_alias="recorded_by_username")
 
 
 class StageVisitOut(BaseModel):
@@ -252,3 +254,53 @@ class KpiReportOut(BaseModel):
     departments: list[KpiDepartmentOut]
     lanes: list[KpiLaneOut]
     over_target_now: int
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=50)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class UserOut(ORMModel):
+    id: int
+    username: str
+    full_name: str | None
+    role: UserRole
+    department_code: str | None
+    is_active: bool
+    created_at: datetime
+
+
+class LoginOut(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_at: datetime
+    user: UserOut
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=50, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    password: str = Field(max_length=200)
+    role: UserRole
+    department_code: str | None = None
+    full_name: str | None = Field(default=None, max_length=200)
+
+
+class UserUpdate(BaseModel):
+    """Only the fields that are sent are changed."""
+
+    full_name: str | None = Field(default=None, max_length=200)
+    role: UserRole | None = None
+    department_code: str | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, max_length=200)
+
+
+class AuditEntryOut(ORMModel):
+    id: int
+    created_at: datetime
+    username: str | None
+    action: str
+    entity_type: str
+    entity_key: str
+    changes: dict

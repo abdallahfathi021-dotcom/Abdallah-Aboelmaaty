@@ -6,10 +6,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app import container_number
-from app.api.deps import SessionDep
+from app.api.deps import RecorderUser, SessionDep
 from app.dwell import StageVisit, build_timeline
 from app.lanes import container_lane
-from app.models import Container, Shipment, Stage, StageEvent
+from app.models import Container, Shipment, Stage, StageEvent, UserRole
 from app.schemas import (
     ContainerCreate,
     ContainerOut,
@@ -33,7 +33,7 @@ def get_container_or_404(session: SessionDep, number: str) -> Container:
 
 
 @router.post("/containers", response_model=ContainerOut, status_code=status.HTTP_201_CREATED)
-def create_container(body: ContainerCreate, session: SessionDep) -> Container:
+def create_container(body: ContainerCreate, session: SessionDep, user: RecorderUser) -> Container:
     if body.shipment_id is not None and session.get(Shipment, body.shipment_id) is None:
         raise HTTPException(422, "shipment does not exist")
     container = Container(**body.model_dump())
@@ -69,8 +69,14 @@ def get_container(number: str, session: SessionDep) -> Container:
     response_model=StageEventOut,
     status_code=status.HTTP_201_CREATED,
 )
-def record_stage_event(number: str, body: StageEventCreate, session: SessionDep) -> StageEvent:
-    """Record a container entering or leaving a stage."""
+def record_stage_event(
+    number: str, body: StageEventCreate, session: SessionDep, user: RecorderUser
+) -> StageEvent:
+    """Record a container entering or leaving a stage.
+
+    A department user may only record events for the stages their own
+    department owns. Admins may record any stage, to correct mistakes.
+    """
     container = get_container_or_404(session, number)
     # Serialize writers for the same container so two departments recording
     # at once cannot both pass the checks below.
@@ -79,6 +85,12 @@ def record_stage_event(number: str, body: StageEventCreate, session: SessionDep)
     stage = session.scalar(select(Stage).where(Stage.code == body.stage_code))
     if stage is None:
         raise HTTPException(422, f"unknown stage '{body.stage_code}'")
+    if user.role is UserRole.DEPARTMENT and stage.department_id != user.department_id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"stage '{stage.code}' belongs to another department; "
+            f"you can record events for {user.department_code} only",
+        )
 
     history = [LoggedEvent(e.stage.code, e.event_type, e.occurred_at) for e in container.events]
     new = LoggedEvent(stage.code, body.event_type, body.occurred_at)
@@ -100,6 +112,7 @@ def record_stage_event(number: str, body: StageEventCreate, session: SessionDep)
         occurred_at=body.occurred_at,
         outcome=body.outcome,
         notes=body.notes,
+        recorded_by=user,
     )
     session.add(event)
     session.commit()
@@ -113,7 +126,10 @@ def list_stage_events(number: str, session: SessionDep) -> list[StageEvent]:
     query = (
         select(StageEvent)
         .where(StageEvent.container_id == container.id)
-        .options(selectinload(StageEvent.stage).selectinload(Stage.department))
+        .options(
+            selectinload(StageEvent.stage).selectinload(Stage.department),
+            selectinload(StageEvent.recorded_by),
+        )
         .order_by(StageEvent.occurred_at, StageEvent.id)
     )
     return list(session.scalars(query))

@@ -17,7 +17,7 @@ The 13 stages and the departments that own them come from the study in [`docs/co
 
 ## Status
 
-Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now), delay alerts (over a stage's target time, or close to the end of free storage), the release-time KPI report and a React frontend (container timeline and department views, in Arabic and English) are in place too. Next milestones are tracked as GitHub issues.
+Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now), delay alerts (over a stage's target time, or close to the end of free storage), the release-time KPI report and a React frontend (container timeline and department views, in Arabic and English) are in place too, and so are logins with department roles: each department records events only for its own stages. Next milestones are tracked as GitHub issues.
 
 ## Project layout
 
@@ -34,6 +34,10 @@ backend/
     alert_job.py        periodic alert check (python -m app.alert_job)
     kpis.py             release-time KPIs: median and 90th percentile
     container_number.py ISO 6346 container number validation
+    auth.py             password hashing and login tokens
+    users.py            creating and changing user accounts (audited)
+    audit.py            audit log of changes to reference data
+    create_user.py      create a user from the command line
     seed_demo.py        synthetic demo data loader
     api/                HTTP endpoints
   migrations/           Alembic migrations (schema and reference stages)
@@ -62,10 +66,13 @@ cp .env.example .env
 # 3. Create the schema and the reference stages
 alembic upgrade head
 
-# 4. Optional: load synthetic demo containers
+# 4. Create the first admin (asks for a password, at least 10 characters)
+python -m app.create_user admin1 --role admin
+
+# 5. Optional: load synthetic demo containers
 python -m app.seed_demo --containers 30 --seed 1
 
-# 5. Run the API
+# 6. Run the API
 uvicorn app.main:app --reload
 ```
 
@@ -114,8 +121,13 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Liveness check |
+| POST | `/auth/login`, `/auth/logout` | Sign in for a bearer token, or revoke it |
+| GET | `/auth/me` | Who is signed in |
+| GET, POST | `/users` | List or create user accounts (admin) |
+| PATCH | `/users/{username}` | Change role, department, name or password, or disable (admin) |
+| GET | `/audit-log` | Changes to stage targets and user accounts (admin) |
 | GET | `/departments`, `/stages` | Reference data: departments and the 13 stages in order |
-| PATCH | `/stages/{code}` | Set or clear the stage's target hours at this port |
+| PATCH | `/stages/{code}` | Set or clear the stage's target hours at this port (admin) |
 | POST, GET | `/shipments`, `/shipments/{id}` | Register a shipment (bill of lading, ACID, vessel) |
 | POST, GET | `/shipments/{id}/declarations` | Lodge a customs declaration |
 | PATCH | `/declarations/{id}/lane` | Record the risk lane: green, blue, yellow or red |
@@ -126,15 +138,47 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | GET | `/alerts` | Delay alerts, filtered by department, status and kind |
 | GET | `/kpis/release-times`, `/kpis/release-times.csv` | Release-time KPIs for a date range, by stage, department and lane |
 
-Example: record that a container entered X-ray scanning.
+Example: an X-ray unit user signs in and records that a container entered X-ray scanning.
 
 ```bash
+TOKEN=$(curl -s -X POST localhost:8000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username": "xray1", "password": "..."}' | jq -r .access_token)
+
 curl -X POST localhost:8000/containers/ZZZU0000010/events \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"stage_code": "xray_scan", "event_type": "enter", "occurred_at": "2026-03-01T10:00:00+02:00"}'
 ```
 
 An event is refused with `409 Conflict` if it would make the path inconsistent: entering a stage the container is already in, leaving one it is not in, going back in time within a stage, X-ray for a non-red-lane container, or anything after gate-out.
+
+### Logins and roles
+
+Every write needs a login. `POST /auth/login` with a username and password returns a bearer token, valid for `ACCESS_TOKEN_HOURS` (default 12, about one shift); send it as `Authorization: Bearer <token>`. `POST /auth/logout` revokes it.
+
+| Role | May |
+| --- | --- |
+| `department` | Belongs to one department. Records enter/exit events only for the stages that department owns, so customs inspection records physical inspection and the X-ray unit records the X-ray scan, but neither can record the other's stage. Registers shipments, containers and declarations. Sees its own department's alerts. A `customs_risk` user also sets the declaration lane. |
+| `supervisor` | Sees every department's alerts and the KPI reports. Records nothing. |
+| `admin` | Manages users and stage targets, reads the audit log, and may record any stage and set any lane, to correct mistakes. |
+
+Every stage event records who recorded it (`recorded_by` in `GET /containers/{number}/events`); events from before logins existed, and from the demo loader, have none.
+
+Reading a container's full path stays open to everyone for now (containers, events, timeline, department boards and the reference stages), because each department needs to see the whole path and the frontend has no login page yet.
+
+Create the first admin from the command line; after that, admins manage users through the API:
+
+```bash
+python -m app.create_user admin1 --role admin
+curl -X POST localhost:8000/users -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"username": "xray1", "password": "...", "role": "department", "department_code": "customs_xray"}'
+```
+
+Accounts are disabled (`PATCH /users/{username}` with `{"is_active": false}`), never deleted, so events keep their author. Changing a user's role, department or password, or disabling them, signs them out everywhere. Passwords are hashed with scrypt and tokens are stored only as hashes.
+
+`GET /audit-log` (admin) lists every change to stage targets and user accounts: who, when, and the old and new value of each field. Passwords are never logged, only that one was changed.
 
 ### Department dashboard
 
@@ -160,7 +204,7 @@ A periodic check opens an alert when a delay should reach the department that ow
 Stage targets start empty, and a stage without a target never raises an alert. Set them per port once there are real measurements:
 
 ```bash
-curl -X PATCH localhost:8000/stages/xray_scan \
+curl -X PATCH localhost:8000/stages/xray_scan -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"target_hours": 6}'
 ```
 
@@ -175,15 +219,15 @@ The check is derived entirely from the event log, so running it again changes no
 
 `FREE_STORAGE_DAYS` defaults to 3, the average grace period cited in the study. Check it against the terminal's current tariff, or set it to 0 to turn the storage alert off.
 
-`GET /alerts` lists open alerts oldest first. Filter with `department` (code), `status` (`open`, `closed` or `all`) and `kind`. Alerts are only stored and listed for now; email or in-app delivery comes later.
+`GET /alerts` lists open alerts oldest first. It needs a login: supervisors and admins see all alerts, a department user only their own department's. Filter with `department` (code), `status` (`open`, `closed` or `all`) and `kind`. Alerts are only stored and listed for now; email or in-app delivery comes later.
 
 ```bash
-curl 'localhost:8000/alerts?department=customs_xray'
+curl -H "Authorization: Bearer $TOKEN" 'localhost:8000/alerts?department=customs_xray'
 ```
 
 ### Release-time KPIs
 
-`GET /kpis/release-times` gives the KPIs proposed in the study for a period, so they can be reviewed every week. Each one is a median and a 90th percentile over the containers measured, so a handful of very slow containers does not hide what usually happens. Like the WCO Time Release Study, each measure runs between two fixed, recorded points:
+`GET /kpis/release-times` (supervisors and admins) gives the KPIs proposed in the study for a period, so they can be reviewed every week. Each one is a median and a 90th percentile over the containers measured, so a handful of very slow containers does not hide what usually happens. Like the WCO Time Release Study, each measure runs between two fixed, recorded points:
 
 | Measure | From | To | Counted in the period of |
 | --- | --- | --- | --- |
@@ -204,9 +248,10 @@ Physical inspection and the X-ray scan are separate stages owned by separate dep
 `GET /kpis/release-times.csv` returns the same report as a CSV file, one row per measure, with times in hours, ready for a spreadsheet:
 
 ```bash
-curl -OJ 'localhost:8000/kpis/release-times.csv?start=2026-03-01&end=2026-03-07'
+curl -OJ -H "Authorization: Bearer $TOKEN" \
+  'localhost:8000/kpis/release-times.csv?start=2026-03-01&end=2026-03-07'
 ```
 
 ## Data
 
-All data in this repository, including the tests and the demo loader, is synthetic. Container owner codes such as `ZZZU` are made up, and no real shipments, people or customs records are used.
+All data in this repository, including the tests and the demo loader, is synthetic, and so are the test users and passwords. Container owner codes such as `ZZZU` are made up, and no real shipments, people or customs records are used.

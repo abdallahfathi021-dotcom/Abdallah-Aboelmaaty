@@ -5,16 +5,25 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.deps import SessionDep
+from app.api.deps import SessionDep, require_role
 from app.boards import day_bounds
 from app.config import get_settings
 from app.kpis import ContainerHistory, Summary, build_report, over_target_now
 from app.lanes import container_lane
-from app.models import Container, Department, EventType, Lane, Shipment, Stage, StageEvent
+from app.models import (
+    Container,
+    Department,
+    EventType,
+    Lane,
+    Shipment,
+    Stage,
+    StageEvent,
+    UserRole,
+)
 from app.schemas import (
     KpiDepartmentOut,
     KpiLaneOut,
@@ -24,7 +33,10 @@ from app.schemas import (
 )
 from app.transitions import LoggedEvent
 
-router = APIRouter(tags=["kpis"])
+# The reports are for supervisors (and admins).
+router = APIRouter(
+    tags=["kpis"], dependencies=[Depends(require_role(UserRole.SUPERVISOR, UserRole.ADMIN))]
+)
 
 MAX_PERIOD_DAYS = 366
 
