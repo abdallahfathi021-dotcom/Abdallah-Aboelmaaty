@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     storage_warning_days: int = Field(default=1, ge=0)
     # How often the alert job runs when started with --loop.
     alert_check_interval_seconds: int = Field(default=300, ge=10)
+    # How long a login token stays valid. One working shift by default.
+    access_token_hours: int = Field(default=12, ge=1, le=24 * 30)
 
 
 @lru_cache

@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from app import container_number
-from app.models import AlertKind, EventType, Lane
+from app.models import AlertKind, EventType, Lane, UserRole
 
 
 class ORMModel(BaseModel):
@@ -252,3 +252,25 @@ class KpiReportOut(BaseModel):
     departments: list[KpiDepartmentOut]
     lanes: list[KpiLaneOut]
     over_target_now: int
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=50)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class UserOut(ORMModel):
+    id: int
+    username: str
+    full_name: str | None
+    role: UserRole
+    department_code: str | None
+    is_active: bool
+    created_at: datetime
+
+
+class LoginOut(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_at: datetime
+    user: UserOut
