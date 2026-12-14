@@ -23,6 +23,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -40,6 +41,14 @@ class Lane(enum.StrEnum):
 class EventType(enum.StrEnum):
     ENTER = "enter"
     EXIT = "exit"
+
+
+class UserRole(enum.StrEnum):
+    """What a user account may do."""
+
+    DEPARTMENT = "department"  # records events for its own department's stages
+    SUPERVISOR = "supervisor"  # sees every alert and the KPI reports
+    ADMIN = "admin"  # manages users, stages and targets
 
 
 class AlertKind(enum.StrEnum):
@@ -158,9 +167,19 @@ class StageEvent(Base):
     )
     outcome: Mapped[str | None] = mapped_column(String(100))
     notes: Mapped[str | None] = mapped_column(Text)
+    # The user who recorded it. Empty for events written before logins
+    # existed, and for the synthetic demo loader.
+    recorded_by_id: Mapped[int | None] = mapped_column(
+        "recorded_by", ForeignKey("users.id"), index=True
+    )
 
     container: Mapped[Container] = relationship(back_populates="events")
     stage: Mapped[Stage] = relationship()
+    recorded_by: Mapped["User | None"] = relationship()
+
+    @property
+    def recorded_by_username(self) -> str | None:
+        return self.recorded_by.username if self.recorded_by else None
 
     @property
     def stage_code(self) -> str:
@@ -212,3 +231,80 @@ class Alert(Base):
     container: Mapped[Container] = relationship()
     stage: Mapped[Stage] = relationship()
     department: Mapped[Department] = relationship()
+
+
+class User(Base):
+    """A person who signs in to record events or read reports.
+
+    A department user belongs to exactly one department and may only record
+    events for that department's stages. Supervisors and admins belong to
+    none.
+    """
+
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "(role = 'department') = (department_id IS NOT NULL)",
+            name="department_matches_role",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True)
+    full_name: Mapped[str | None] = mapped_column(String(200))
+    # scrypt hash with its parameters and salt, see app/auth.py. Never the password.
+    password_hash: Mapped[str] = mapped_column(String(300))
+    role: Mapped[UserRole] = mapped_column(_enum(UserRole, "user_role"))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    department: Mapped[Department | None] = relationship()
+
+    @property
+    def department_code(self) -> str | None:
+        return self.department.code if self.department else None
+
+
+class AccessToken(Base):
+    """A bearer token issued at login.
+
+    Only a SHA-256 hash of the token is stored, so a copy of the database
+    cannot be used to sign in. A token stops working when it expires, when it
+    is revoked at logout, or when its user is deactivated.
+    """
+
+    __tablename__ = "access_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship()
+
+
+class AuditEntry(Base):
+    """One change to reference data: a stage target, or a user account."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Who made the change. Empty when it was made from the command line.
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    action: Mapped[str] = mapped_column(String(50))
+    entity_type: Mapped[str] = mapped_column(String(50))
+    entity_key: Mapped[str] = mapped_column(String(100))
+    # {"field": {"old": ..., "new": ...}} for each field that changed.
+    changes: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+    user: Mapped[User | None] = relationship()
+
+    @property
+    def username(self) -> str | None:
+        return self.user.username if self.user else None
