@@ -276,3 +276,31 @@ class LoginOut(BaseModel):
     token_type: Literal["bearer"] = "bearer"
     expires_at: datetime
     user: UserOut
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=50, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    password: str = Field(max_length=200)
+    role: UserRole
+    department_code: str | None = None
+    full_name: str | None = Field(default=None, max_length=200)
+
+
+class UserUpdate(BaseModel):
+    """Only the fields that are sent are changed."""
+
+    full_name: str | None = Field(default=None, max_length=200)
+    role: UserRole | None = None
+    department_code: str | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, max_length=200)
+
+
+class AuditEntryOut(ORMModel):
+    id: int
+    created_at: datetime
+    username: str | None
+    action: str
+    entity_type: str
+    entity_key: str
+    changes: dict
