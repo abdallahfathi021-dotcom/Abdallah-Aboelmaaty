@@ -154,10 +154,22 @@ class StageEvent(Base):
     """A container entering or leaving a stage at a given moment."""
 
     __tablename__ = "stage_events"
+    __table_args__ = (
+        # Finds the latest event of each container in a stage without reading
+        # the table (department boards); also serves lookups by stage alone.
+        Index(
+            "ix_stage_events_stage_container_time",
+            "stage_id",
+            "container_id",
+            "occurred_at",
+            "id",
+            postgresql_include=["event_type"],
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     container_id: Mapped[int] = mapped_column(ForeignKey("containers.id"), index=True)
-    stage_id: Mapped[int] = mapped_column(ForeignKey("stages.id"), index=True)
+    stage_id: Mapped[int] = mapped_column(ForeignKey("stages.id"))
     event_type: Mapped[EventType] = mapped_column(_enum(EventType, "event_type"))
     # When it happened in the port, as reported by the department.
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
