@@ -1,5 +1,5 @@
 import random
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 
@@ -26,3 +26,14 @@ def test_demo_data_follows_the_path_rules(session):
             )
             history.append(new)
         build_timeline(history, now)
+
+
+def test_history_days_spreads_paths_over_a_longer_past(session):
+    now = datetime.now(UTC)
+    seed(session, 20, random.Random(3), now, history_days=120)
+    containers = session.scalars(select(Container).order_by(Container.id.desc()).limit(20))
+    starts = [c.events[0].occurred_at for c in containers if c.events]
+    assert starts
+    assert all(now - timedelta(days=120) <= start <= now - timedelta(days=1) for start in starts)
+    # With a 120-day window, some paths start well before the default three weeks.
+    assert any(start < now - timedelta(days=21) for start in starts)
