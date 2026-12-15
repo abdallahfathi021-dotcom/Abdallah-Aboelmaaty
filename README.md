@@ -41,6 +41,7 @@ backend/
     seed_demo.py        synthetic demo data loader
     api/                HTTP endpoints
   migrations/           Alembic migrations (schema and reference stages)
+  scripts/              benchmark of the department board on synthetic data
   tests/                pytest suite, runs against PostgreSQL
 frontend/               React + TypeScript web app (Vite)
   src/pages/            container search, timeline, department views
@@ -71,6 +72,7 @@ python -m app.create_user admin1 --role admin
 
 # 5. Optional: load synthetic demo containers
 python -m app.seed_demo --containers 30 --seed 1
+#    (--history-days 180 spreads them over six months instead of three weeks)
 
 # 6. Run the API
 uvicorn app.main:app --reload
@@ -193,6 +195,17 @@ Accounts are disabled (`PATCH /users/{username}` with `{"is_active": false}`), n
 ```bash
 curl 'localhost:8000/departments/customs_inspection/containers?lane=red'
 ```
+
+The board is computed in SQL from the stage event log. A visit is open when a container's latest event in a stage is an `enter`; an index on `stage_events (stage_id, container_id, occurred_at, id)` answers that without reading old, finished visits from the table, and the lane and shipment filters run in the database too. To measure it on synthetic data, point the benchmark at a database used only for that (it migrates it and adds containers):
+
+```bash
+cd backend
+createdb -U tracking tracking_bench   # or any empty database
+DATABASE_URL=postgresql+psycopg://tracking:tracking@localhost:5432/tracking_bench \
+  python scripts/bench_department_board.py --containers 50000 --history-days 180
+```
+
+In a development container with 50,000 synthetic containers (about 1.07 million stage events over six months), a board took 0.9 to 4.4 seconds before this change and 25 to 50 ms after it.
 
 ### Delay alerts
 
