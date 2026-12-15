@@ -1,18 +1,38 @@
 """Department dashboard: which containers are in a department's stages now.
 
-Everything here is derived from the stage event log through
-``app.dwell.build_visits``; there is no separate "current stage" table that
-could drift from the log.
+Everything here is derived from the stage event log; there is no separate
+"current stage" table that could drift from the log. The work is done in
+SQL so that a board reads one row per (container, stage) pair and the day's
+events, not every event ever recorded for the department's stages.
+
+A visit is open when the latest event of a container in a stage is an
+``enter``: an enter event with no later event for that container and stage.
+The transition rules (``app.transitions``) make enter and exit alternate per
+stage, so that ``enter`` is also when the open visit began, the same answer
+``app.dwell.build_visits`` gives from the full history. Events at the same
+instant are ordered by id, the order they were recorded.
 """
 
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from app.dwell import StageVisit, build_visits
-from app.models import EventType
-from app.transitions import LoggedEvent
+from sqlalchemy import Select, func, select, tuple_
+from sqlalchemy.orm import Session, aliased
+
+from app.lanes import has_lane
+from app.models import Container, EventType, Lane, StageEvent
+
+
+@dataclass(frozen=True)
+class BoardFilter:
+    """Which containers a board shows. Applies to the list and the counts."""
+
+    stage_ids: Sequence[int]
+    lane: Lane | None = None
+    shipment_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -20,18 +40,26 @@ class OpenVisit:
     """A container that is in one of the department's stages right now."""
 
     container_id: int
-    visit: StageVisit
+    stage_id: int
+    entered_at: datetime
 
     def dwell(self, now: datetime) -> timedelta:
-        return self.visit.dwell(now)
+        return now - self.entered_at
 
 
 @dataclass(frozen=True)
 class StageCounts:
-    stage_code: str
+    stage_id: int
     in_stage_now: int = 0
     entered_on_day: int = 0
     left_on_day: int = 0
+
+
+@dataclass(frozen=True)
+class Board:
+    visits: list[OpenVisit]  # longest dwell first, at most ``limit``
+    total: int  # all open visits, before the limit
+    counts: list[StageCounts]  # in the order of ``BoardFilter.stage_ids``
 
 
 def day_bounds(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
@@ -41,44 +69,85 @@ def day_bounds(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
     return start, end
 
 
-def open_visits(
-    events_by_container: Mapping[int, Iterable[LoggedEvent]], stage_codes: set[str]
-) -> list[OpenVisit]:
-    """Open visits in the given stages, longest dwell (earliest entry) first."""
-    result = [
-        OpenVisit(container_id, visit)
-        for container_id, events in events_by_container.items()
-        for visit in build_visits(events)
-        if visit.is_open and visit.stage_code in stage_codes
-    ]
-    return sorted(result, key=lambda v: (v.visit.entered_at, v.container_id))
+def _filtered(query: Select, board: BoardFilter) -> Select:
+    query = query.where(StageEvent.stage_id.in_(board.stage_ids))
+    if board.shipment_id is None and board.lane is None:
+        return query
+    query = query.join(Container, StageEvent.container_id == Container.id)
+    if board.shipment_id is not None:
+        query = query.where(Container.shipment_id == board.shipment_id)
+    if board.lane is not None:
+        query = query.where(has_lane(Container.shipment_id, board.lane))
+    return query
 
 
-def stage_counts(
-    stage_codes: list[str],
-    events: Iterable[LoggedEvent],
-    current: Iterable[OpenVisit],
+def _open_visits_subquery(board: BoardFilter):
+    # An enter event with no later event for the same container and stage.
+    later = aliased(StageEvent)
+    has_later_event = (
+        select(later.id)
+        .where(
+            later.container_id == StageEvent.container_id,
+            later.stage_id == StageEvent.stage_id,
+            tuple_(later.occurred_at, later.id) > tuple_(StageEvent.occurred_at, StageEvent.id),
+        )
+        .exists()
+    )
+    return _filtered(
+        select(
+            StageEvent.container_id,
+            StageEvent.stage_id,
+            StageEvent.occurred_at.label("entered_at"),
+        ).where(StageEvent.event_type == EventType.ENTER, ~has_later_event),
+        board,
+    ).subquery("open_visits")
+
+
+def department_board(
+    session: Session,
+    board: BoardFilter,
     day_start: datetime,
     day_end: datetime,
-) -> list[StageCounts]:
-    """Per stage: containers in it now, and enter/exit events during the day.
+    limit: int,
+) -> Board:
+    """Open visits (oldest first) and per-stage counts for a department's stages.
 
     Entries and exits are counted as events, so a container that visits the
     same stage twice in one day counts twice.
     """
-    now_counts = dict.fromkeys(stage_codes, 0)
-    for open_visit in current:
-        if open_visit.visit.stage_code in now_counts:
-            now_counts[open_visit.visit.stage_code] += 1
+    # All open visits are read: there are only as many as containers in the
+    # department's stages right now, and the total and per-stage counts need
+    # them all. Sorting and limiting here also keeps PostgreSQL from choosing
+    # a plan that walks the whole event history in time order to fill a LIMIT.
+    open_visits = _open_visits_subquery(board)
+    every_visit = sorted(
+        (
+            OpenVisit(container_id, stage_id, entered_at)
+            for container_id, stage_id, entered_at in session.execute(select(open_visits))
+        ),
+        key=lambda v: (v.entered_at, v.container_id, v.stage_id),
+    )
+    now_counts = Counter(v.stage_id for v in every_visit)
 
-    entered = dict.fromkeys(stage_codes, 0)
-    left = dict.fromkeys(stage_codes, 0)
-    for event in events:
-        if event.stage_code not in entered or not day_start <= event.occurred_at < day_end:
-            continue
-        if event.event_type is EventType.ENTER:
-            entered[event.stage_code] += 1
-        else:
-            left[event.stage_code] += 1
+    day_counts: dict[tuple[int, EventType], int] = {
+        (stage_id, event_type): count
+        for stage_id, event_type, count in session.execute(
+            _filtered(
+                select(StageEvent.stage_id, StageEvent.event_type, func.count())
+                .where(StageEvent.occurred_at >= day_start, StageEvent.occurred_at < day_end)
+                .group_by(StageEvent.stage_id, StageEvent.event_type),
+                board,
+            )
+        )
+    }
 
-    return [StageCounts(code, now_counts[code], entered[code], left[code]) for code in stage_codes]
+    counts = [
+        StageCounts(
+            stage_id,
+            now_counts.get(stage_id, 0),
+            day_counts.get((stage_id, EventType.ENTER), 0),
+            day_counts.get((stage_id, EventType.EXIT), 0),
+        )
+        for stage_id in board.stage_ids
+    ]
+    return Board(every_visit[:limit], len(every_visit), counts)
