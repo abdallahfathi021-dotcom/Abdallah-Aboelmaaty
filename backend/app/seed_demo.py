@@ -4,6 +4,10 @@ Everything generated here is made up. Owner codes, bills of lading and
 vessel names are fictional, and times are random draws, not measurements.
 
     python -m app.seed_demo --containers 30 --seed 1
+
+``--history-days`` spreads the containers over a longer past (default three
+weeks), which gives a realistic share of old, finished visits for
+benchmarks.
 """
 
 import argparse
@@ -56,15 +60,25 @@ def _path_for(lane: Lane, stages: list[Stage], rng: random.Random) -> list[Stage
     return path
 
 
-def seed(session: Session, containers: int, rng: random.Random, now: datetime) -> int:
+def seed(
+    session: Session,
+    containers: int,
+    rng: random.Random,
+    now: datetime,
+    history_days: float = 21,
+) -> int:
     stages = list(session.scalars(select(Stage).order_by(Stage.sequence)))
     if not stages:
         raise SystemExit("No stages found. Run 'alembic upgrade head' first.")
 
     taken = set(session.scalars(select(Container.number)))
+    taken_bills = set(session.scalars(select(Shipment.bill_of_lading)))
     created = 0
     while created < containers:
         serial = rng.randrange(10**8)
+        if f"DEMOBL{serial:08d}" in taken_bills:
+            continue  # serials are random; large runs draw the same one now and then
+        taken_bills.add(f"DEMOBL{serial:08d}")
         lane = rng.choices(list(LANE_WEIGHTS), weights=list(LANE_WEIGHTS.values()))[0]
         shipment = Shipment(
             bill_of_lading=f"DEMOBL{serial:08d}",
@@ -84,8 +98,8 @@ def seed(session: Session, containers: int, rng: random.Random, now: datetime) -
                 shipment=shipment,
             )
             session.add(container)
-            # Start somewhere in the last three weeks; recent ones stop part-way.
-            clock = now - timedelta(hours=rng.uniform(24, 21 * 24))
+            # Start somewhere in the history window; recent ones stop part-way.
+            clock = now - timedelta(hours=rng.uniform(24, max(history_days, 1) * 24))
             for stage in _path_for(lane, stages, rng):
                 low, high = DEMO_HOURS[stage.code]
                 duration = timedelta(hours=rng.uniform(low, high))
@@ -110,9 +124,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--containers", type=int, default=30)
     parser.add_argument("--seed", type=int, default=None, help="random seed, for repeatable data")
+    parser.add_argument(
+        "--history-days", type=float, default=21, help="how far back container paths start"
+    )
     args = parser.parse_args()
     with SessionLocal() as session:
-        count = seed(session, args.containers, random.Random(args.seed), datetime.now(UTC))
+        count = seed(
+            session,
+            args.containers,
+            random.Random(args.seed),
+            datetime.now(UTC),
+            history_days=args.history_days,
+        )
     print(f"Created {count} synthetic containers.")
 
 
