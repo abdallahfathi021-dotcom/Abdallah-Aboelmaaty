@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 from app import container_number
 from app.api.deps import RecorderUser, SessionDep
 from app.dwell import StageVisit, build_timeline
+from app.holds import has_open_hold, open_suspicion_hold
 from app.lanes import container_lane
 from app.models import Container, Shipment, Stage, StageEvent, UserRole
 from app.schemas import (
@@ -103,6 +104,7 @@ def record_stage_event(
             red_lane_only=stage.red_lane_only,
             lane=container_lane(container),
             now=datetime.now(UTC),
+            has_open_hold=has_open_hold(session, container.id),
         )
     except TransitionError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
@@ -117,6 +119,16 @@ def record_stage_event(
         recorded_by=user,
     )
     session.add(event)
+    if body.report_number is not None and body.memo_number is not None:
+        # Suspicion: the X-ray unit raises the hold and hands it to the
+        # movement officer in the same step.
+        open_suspicion_hold(
+            session,
+            event,
+            report_number=body.report_number,
+            memo_number=body.memo_number,
+            user=user,
+        )
     session.commit()
     session.refresh(event)
     return event
