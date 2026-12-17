@@ -200,6 +200,11 @@ class StageVisitOut(BaseModel):
     exited_at: datetime | None
     is_open: bool
     dwell_seconds: int
+    # Recorded at exit; for an X-ray scan, the endorsement.
+    outcome: str | None = None
+    # A physical inspection visit that is a return after an X-ray endorsed
+    # densities or suspicion; None for the first inspection.
+    after_xray: XrayEndorsement | None = None
 
 
 class StageTotalOut(BaseModel):
@@ -218,6 +223,12 @@ class TimelineOut(BaseModel):
     current: list[StageVisitOut]
     visits: list[StageVisitOut]
     stage_totals: list[StageTotalOut]
+    # Endorsement of the latest X-ray scan, if the container was scanned.
+    xray_endorsement: XrayEndorsement | None = None
+    # Set while the container still has to go back to physical inspection
+    # because of that endorsement; release waits for it.
+    return_inspection_pending: XrayEndorsement | None = None
+    holds: list[HoldOut] = []
     as_of: datetime
 
 
@@ -240,6 +251,10 @@ class BoardContainerOut(BaseModel):
     dwell_seconds: int
     # None when the stage has no target time yet.
     over_target: bool | None
+    # In physical inspection: the X-ray endorsement that sent it back, if
+    # this is a return after X-ray rather than the first inspection.
+    after_xray: XrayEndorsement | None = None
+    open_hold: bool = False
 
 
 class DepartmentBoardOut(BaseModel):

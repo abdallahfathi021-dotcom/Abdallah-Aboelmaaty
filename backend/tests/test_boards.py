@@ -61,6 +61,8 @@ def test_a_return_to_inspection_is_open_from_its_own_entry(client):
     (row,) = result["containers"]
     assert row["container_number"] == number
     assert datetime.fromisoformat(row["entered_at"]) == at(6)
+    assert row["after_xray"] == "densities"
+    assert row["open_hold"] is False
     assert result["stages"][0]["entered_on_day"] == 2
     assert result["stages"][0]["left_on_day"] == 1
     assert board(client, "customs_xray")["containers"] == []
@@ -146,3 +148,22 @@ def test_board_matches_pairing_the_full_history_in_python(session):
                 assert counts.in_stage_now == sum(1 for v in visits if v[2] == counts.stage_id)
             checked += len(visits)
     assert checked > 0  # the seed left some containers part-way along their path
+
+
+def test_first_inspection_and_suspicion_returns_are_told_apart(client):
+    first = red_container(client)
+    ok(record(client, first, "physical_inspection", "enter", at(0)))
+
+    returned = red_container(client)
+    ok(record(client, returned, "physical_inspection", "enter", at(0)))
+    ok(record(client, returned, "physical_inspection", "exit", at(1)))
+    ok(record(client, returned, "xray_scan", "enter", at(2)))
+    papers = {"report_number": "TEST-RPT-0002", "memo_number": "TEST-MEMO-0002"}
+    ok(record(client, returned, "xray_scan", "exit", at(3), outcome="suspicion", **papers))
+    ok(record(client, returned, "physical_inspection", "enter", at(4)))
+
+    rows = {r["container_number"]: r for r in board(client, "customs_inspection")["containers"]}
+    assert rows[first]["after_xray"] is None
+    assert rows[first]["open_hold"] is False
+    assert rows[returned]["after_xray"] == "suspicion"
+    assert rows[returned]["open_hold"] is True

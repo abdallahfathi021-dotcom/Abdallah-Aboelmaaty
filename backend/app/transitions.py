@@ -73,6 +73,24 @@ def pending_return_inspection(history: Iterable[LoggedEvent]) -> XrayEndorsement
     return pending
 
 
+def return_after_xray(
+    history: Iterable[LoggedEvent], inspection_entered_at: datetime
+) -> XrayEndorsement | None:
+    """Why a physical inspection visit is a return after X-ray, if it is one.
+
+    The latest X-ray endorsement before the visit began, when it was
+    densities or suspicion. None for the first inspection, before any scan.
+    """
+    latest: XrayEndorsement | None = None
+    for event in sorted(history, key=lambda e: e.occurred_at):
+        if event.occurred_at > inspection_entered_at:
+            break
+        latest = xray_endorsement(event) or latest
+    if latest is None or not latest.needs_return_inspection:
+        return None
+    return latest
+
+
 def validate_event(
     history: list[LoggedEvent],
     new: LoggedEvent,

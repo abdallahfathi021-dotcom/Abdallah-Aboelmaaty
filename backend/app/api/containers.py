@@ -10,17 +10,26 @@ from app.api.deps import RecorderUser, SessionDep
 from app.dwell import StageVisit, build_timeline
 from app.holds import has_open_hold, open_suspicion_hold
 from app.lanes import container_lane
-from app.models import Container, Shipment, Stage, StageEvent, UserRole
+from app.models import Container, Hold, Shipment, Stage, StageEvent, UserRole
 from app.schemas import (
     ContainerCreate,
     ContainerOut,
+    HoldOut,
     StageEventCreate,
     StageEventOut,
     StageTotalOut,
     StageVisitOut,
     TimelineOut,
 )
-from app.transitions import LoggedEvent, TransitionError, validate_event
+from app.transitions import (
+    INSPECTION_STAGE,
+    LoggedEvent,
+    TransitionError,
+    pending_return_inspection,
+    return_after_xray,
+    validate_event,
+    xray_endorsement,
+)
 
 router = APIRouter(tags=["containers"])
 
@@ -156,8 +165,22 @@ def get_timeline(number: str, session: SessionDep) -> TimelineOut:
     stages = {
         s.code: s for s in session.scalars(select(Stage).options(selectinload(Stage.department)))
     }
-    events = [LoggedEvent(e.stage.code, e.event_type, e.occurred_at) for e in container.events]
+    events = [
+        LoggedEvent(e.stage.code, e.event_type, e.occurred_at, e.outcome) for e in container.events
+    ]
     timeline = build_timeline(events, now=datetime.now(UTC))
+    endorsements = [x for x in map(xray_endorsement, events) if x is not None]
+    holds = session.scalars(
+        select(Hold)
+        .where(Hold.container_id == container.id)
+        .options(
+            selectinload(Hold.container),
+            selectinload(Hold.raised_department),
+            selectinload(Hold.raised_by),
+            selectinload(Hold.closed_by),
+        )
+        .order_by(Hold.raised_at, Hold.id)
+    )
     end = timeline.completed_at or timeline.now
 
     def visit_out(visit: StageVisit) -> StageVisitOut:
@@ -170,6 +193,12 @@ def get_timeline(number: str, session: SessionDep) -> TimelineOut:
             exited_at=visit.exited_at,
             is_open=visit.is_open,
             dwell_seconds=int(visit.dwell(end).total_seconds()),
+            outcome=visit.outcome,
+            after_xray=(
+                return_after_xray(events, visit.entered_at)
+                if visit.stage_code == INSPECTION_STAGE
+                else None
+            ),
         )
 
     totals = sorted(timeline.stage_totals.items(), key=lambda item: stages[item[0]].sequence)
@@ -190,5 +219,8 @@ def get_timeline(number: str, session: SessionDep) -> TimelineOut:
             )
             for code, total in totals
         ],
+        xray_endorsement=endorsements[-1] if endorsements else None,
+        return_inspection_pending=pending_return_inspection(events),
+        holds=[HoldOut.model_validate(h) for h in holds],
         as_of=timeline.now,
     )

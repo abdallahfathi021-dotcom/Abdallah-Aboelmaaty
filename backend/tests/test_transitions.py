@@ -8,6 +8,7 @@ from app.transitions import (
     TransitionError,
     open_stages,
     pending_return_inspection,
+    return_after_xray,
     validate_event,
 )
 
@@ -171,3 +172,11 @@ def test_open_hold_blocks_release():
         check([], ev("customs_release", ENTER, 0), has_open_hold=True)
     # Other stages are not blocked by a hold.
     check([], ev("valuation", ENTER, 0), has_open_hold=True)
+
+
+def test_return_after_xray_names_the_endorsement():
+    history = scanned("suspicion")
+    assert return_after_xray(history, INSPECTED[0].occurred_at) is None
+    assert return_after_xray(history, T0 + timedelta(hours=5)) == "suspicion"
+    clean = scanned("no_notes")
+    assert return_after_xray(clean, T0 + timedelta(hours=5)) is None

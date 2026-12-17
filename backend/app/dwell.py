@@ -22,6 +22,9 @@ class StageVisit:
     stage_code: str
     entered_at: datetime
     exited_at: datetime | None
+    # What the department recorded when the container left (the X-ray
+    # endorsement, for a scan).
+    outcome: str | None = None
 
     @property
     def is_open(self) -> bool:
@@ -55,7 +58,9 @@ def build_visits(events: Iterable[LoggedEvent]) -> list[StageVisit]:
             open_since.setdefault(event.stage_code, event.occurred_at)
         elif event.stage_code in open_since:
             entered_at = open_since.pop(event.stage_code)
-            visits.append(StageVisit(event.stage_code, entered_at, event.occurred_at))
+            visits.append(
+                StageVisit(event.stage_code, entered_at, event.occurred_at, event.outcome)
+            )
     visits.extend(StageVisit(code, since, None) for code, since in open_since.items())
     return sorted(visits, key=lambda v: v.entered_at)
 
