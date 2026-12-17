@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router";
 import { ApiError, getStages, getTimeline } from "../api/client";
-import type { Stage, StageVisit } from "../api/types";
+import type { Hold, Stage, StageVisit, XrayEndorsement } from "../api/types";
 import { useApi } from "../api/useApi";
 import { LaneBadge } from "../components/LaneBadge";
 import { ErrorMessage, Loading } from "../components/Status";
@@ -42,6 +42,8 @@ export function TimelinePage() {
   const rows = buildPath(stages, timeline);
   const time = (iso: string) => formatDateTime(iso, locale);
   const duration = (seconds: number) => formatDuration(seconds, locale);
+  const endorsement = (value: XrayEndorsement) => t(`xray_${value}`);
+  const holds = timeline.holds ?? [];
 
   return (
     <section className="timeline">
@@ -67,7 +69,20 @@ export function TimelinePage() {
           <dt>{t("waiting")}</dt>
           <dd>{duration(timeline.waiting_seconds)}</dd>
         </div>
+        {timeline.xray_endorsement && (
+          <div>
+            <dt>{t("xrayEndorsement")}</dt>
+            <dd>{endorsement(timeline.xray_endorsement)}</dd>
+          </div>
+        )}
       </dl>
+
+      {timeline.return_inspection_pending && (
+        <p className="warning" role="status">
+          {t("returnPending", { endorsement: endorsement(timeline.return_inspection_pending) })}
+        </p>
+      )}
+      {holds.length > 0 && <Holds holds={holds} />}
 
       <div className="where-now">
         <h2>{t("whereNow")}</h2>
@@ -99,12 +114,23 @@ export function TimelinePage() {
               <ul className="visits">
                 {row.visits.map((visit) => (
                   <li key={visit.entered_at}>
+                    {visit.after_xray && (
+                      <span className="tag">
+                        {t("returnAfterXray", { endorsement: endorsement(visit.after_xray) })}
+                      </span>
+                    )}{" "}
                     {t("entered")} {time(visit.entered_at)}
                     {" – "}
                     {visit.exited_at
                       ? `${t("left")} ${time(visit.exited_at)}`
                       : t("stillThere")}{" "}
                     ({duration(visit.dwell_seconds)})
+                    {visit.stage_code === "xray_scan" && isEndorsement(visit.outcome) && (
+                      <>
+                        {" · "}
+                        {t("xrayEndorsement")}: <strong>{endorsement(visit.outcome)}</strong>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -155,5 +181,42 @@ function WhereNow({
         );
       })}
     </ul>
+  );
+}
+
+function isEndorsement(value: string | null | undefined): value is XrayEndorsement {
+  return value === "no_notes" || value === "densities" || value === "suspicion";
+}
+
+function Holds({ holds }: { holds: Hold[] }) {
+  const { t, locale } = useI18n();
+  const time = (iso: string) => formatDateTime(iso, locale);
+  return (
+    <div className="holds">
+      <h2>{t("holds")}</h2>
+      <ul>
+        {holds.map((hold) => (
+          <li key={hold.id} className={hold.status === "open" ? "warning" : undefined}>
+            <strong>{t(hold.status === "open" ? "holdOpen" : "holdClosed")}</strong>
+            <div>
+              <span dir="ltr">
+                {t("holdPapers", { report: hold.report_number, memo: hold.memo_number })}
+              </span>
+              {" · "}
+              {t("holdRaised", { time: time(hold.raised_at) })}
+            </div>
+            {hold.closed_at && (
+              <div className="muted">
+                {t("holdClosedBy", {
+                  time: time(hold.closed_at),
+                  officer: hold.movement_officer ?? "",
+                  committee: (hold.committee_members ?? []).join("، "),
+                })}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

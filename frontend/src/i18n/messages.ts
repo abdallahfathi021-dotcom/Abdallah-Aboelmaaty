@@ -73,6 +73,20 @@ const en = {
   filterDay: "Day for the counts",
   showingOf: "Showing {shown} of {total}",
   refresh: "Refresh",
+
+  xray_no_notes: "No notes",
+  xray_densities: "Densities",
+  xray_suspicion: "Suspicion",
+  xrayEndorsement: "X-ray endorsement",
+  returnAfterXray: "Return after X-ray ({endorsement})",
+  returnPending: "X-ray endorsement {endorsement}: must go back to physical inspection before release.",
+  holds: "Holds",
+  holdOpen: "Open hold: X-ray suspicion, release is blocked",
+  holdClosed: "Closed hold: X-ray suspicion",
+  holdPapers: "Report {report}, suspicion memo {memo}",
+  holdRaised: "Raised {time}",
+  holdClosedBy: "Closed {time} by movement officer {officer} and committee: {committee}",
+  onHold: "On hold",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -147,6 +161,20 @@ const ar: Record<MessageKey, string> = {
   filterDay: "يوم العدّ",
   showingOf: "معروض {shown} من {total}",
   refresh: "تحديث",
+
+  xray_no_notes: "لا ملاحظات",
+  xray_densities: "كثافات",
+  xray_suspicion: "اشتباه",
+  xrayEndorsement: "تأشيرة الأشعة",
+  returnAfterXray: "عودة بعد الأشعة ({endorsement})",
+  returnPending: "تأشيرة الأشعة {endorsement}: يجب أن تعود للمعاينة الفعلية قبل الإفراج.",
+  holds: "الإيقافات",
+  holdOpen: "إيقاف مفتوح: اشتباه أشعة، والإفراج موقوف",
+  holdClosed: "إيقاف مرفوع: اشتباه أشعة",
+  holdPapers: "محضر {report}، مذكرة اشتباه {memo}",
+  holdRaised: "بدأ {time}",
+  holdClosedBy: "رُفع {time} بتوقيع مأمور الحركة {officer} واللجنة: {committee}",
+  onHold: "موقوفة",
 };
 
 export const messages: Record<Language, Record<MessageKey, string>> = { en, ar };

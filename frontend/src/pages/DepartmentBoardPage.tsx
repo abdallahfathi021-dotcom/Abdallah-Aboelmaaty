@@ -149,8 +149,16 @@ export function DepartmentBoardPage() {
                     <Link to={`/containers/${row.container_number}`} className="mono" dir="ltr">
                       {row.container_number}
                     </Link>
+                    {row.open_hold && <span className="tag tag-hold">{t("onHold")}</span>}
                   </td>
-                  <td>{stageNames.get(row.stage_code) ?? row.stage_code}</td>
+                  <td>
+                    {stageNames.get(row.stage_code) ?? row.stage_code}
+                    {row.after_xray && (
+                      <div className="tag">
+                        {t("returnAfterXray", { endorsement: t(`xray_${row.after_xray}`) })}
+                      </div>
+                    )}
+                  </td>
                   <td>
                     <LaneBadge lane={row.lane} />
                   </td>
