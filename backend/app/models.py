@@ -43,6 +43,18 @@ class EventType(enum.StrEnum):
     EXIT = "exit"
 
 
+class XrayEndorsement(enum.StrEnum):
+    """What the X-ray specialist writes on the image, recorded on the scan's exit."""
+
+    NO_NOTES = "no_notes"  # لا ملاحظات: clean image, the container continues
+    DENSITIES = "densities"  # كثافات: unexplained dense areas, back to inspection
+    SUSPICION = "suspicion"  # اشتباه: back to inspection, report and memo, hold
+
+    @property
+    def needs_return_inspection(self) -> bool:
+        return self is not XrayEndorsement.NO_NOTES
+
+
 class UserRole(enum.StrEnum):
     """What a user account may do."""
 

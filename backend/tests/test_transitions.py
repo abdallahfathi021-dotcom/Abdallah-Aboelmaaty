@@ -3,19 +3,40 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models import EventType, Lane
-from app.transitions import LoggedEvent, TransitionError, open_stages, validate_event
+from app.transitions import (
+    LoggedEvent,
+    TransitionError,
+    open_stages,
+    pending_return_inspection,
+    validate_event,
+)
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 NOW = T0 + timedelta(days=10)
 ENTER, EXIT = EventType.ENTER, EventType.EXIT
 
 
-def ev(stage: str, kind: EventType, hours: float) -> LoggedEvent:
-    return LoggedEvent(stage, kind, T0 + timedelta(hours=hours))
+def ev(stage: str, kind: EventType, hours: float, outcome: str | None = None) -> LoggedEvent:
+    return LoggedEvent(stage, kind, T0 + timedelta(hours=hours), outcome)
 
 
-def check(history, new, *, red_lane_only=False, lane=None):
-    validate_event(history, new, red_lane_only=red_lane_only, lane=lane, now=NOW)
+def check(history, new, *, red_lane_only=False, lane=None, has_open_hold=False):
+    validate_event(
+        history,
+        new,
+        red_lane_only=red_lane_only,
+        lane=lane,
+        now=NOW,
+        has_open_hold=has_open_hold,
+    )
+
+
+INSPECTED = [ev("physical_inspection", ENTER, 0), ev("physical_inspection", EXIT, 2)]
+
+
+def scanned(endorsement: str, at: float = 4) -> list[LoggedEvent]:
+    """Inspection, then an X-ray scan ending with ``endorsement``."""
+    return [*INSPECTED, ev("xray_scan", ENTER, at - 1), ev("xray_scan", EXIT, at, endorsement)]
 
 
 def test_open_stages_tracks_enters_and_exits():
@@ -34,7 +55,7 @@ def test_cannot_enter_a_stage_twice_without_leaving():
 
 
 def test_can_reenter_a_stage_after_leaving_it():
-    check([ev("xray_scan", ENTER, 0), ev("xray_scan", EXIT, 1)], ev("xray_scan", ENTER, 3))
+    check(scanned("no_notes"), ev("xray_scan", ENTER, 6))
 
 
 def test_cannot_exit_a_stage_never_entered():
@@ -59,7 +80,7 @@ def test_red_only_stage_rejected_for_green_lane():
 
 @pytest.mark.parametrize("lane", [Lane.RED, None])
 def test_red_only_stage_allowed_for_red_or_unknown_lane(lane):
-    check([], ev("xray_scan", ENTER, 0), red_lane_only=True, lane=lane)
+    check(INSPECTED, ev("xray_scan", ENTER, 3), red_lane_only=True, lane=lane)
 
 
 def test_nothing_after_gate_out():
@@ -76,3 +97,77 @@ def test_future_events_are_rejected():
 
 def test_small_clock_skew_is_tolerated():
     check([], LoggedEvent("valuation", ENTER, NOW + timedelta(minutes=2)))
+
+
+def test_xray_needs_a_finished_inspection():
+    with pytest.raises(TransitionError, match="finished physical inspection"):
+        check([], ev("xray_scan", ENTER, 0))
+    # Still inside inspection: the sample is not taken yet.
+    with pytest.raises(TransitionError, match="finished physical inspection"):
+        check([ev("physical_inspection", ENTER, 0)], ev("xray_scan", ENTER, 1))
+    check(INSPECTED, ev("xray_scan", ENTER, 3))
+
+
+def test_inspection_finished_after_the_scan_time_does_not_count():
+    with pytest.raises(TransitionError, match="finished physical inspection"):
+        check(INSPECTED, ev("xray_scan", ENTER, 1))
+
+
+@pytest.mark.parametrize("outcome", [None, "", "clean", "NO_NOTES"])
+def test_xray_exit_needs_an_endorsement(outcome):
+    history = [*INSPECTED, ev("xray_scan", ENTER, 3)]
+    with pytest.raises(TransitionError, match="endorsement"):
+        check(history, ev("xray_scan", EXIT, 4, outcome))
+
+
+@pytest.mark.parametrize("endorsement", ["no_notes", "densities", "suspicion"])
+def test_xray_exit_accepts_each_endorsement(endorsement):
+    check([*INSPECTED, ev("xray_scan", ENTER, 3)], ev("xray_scan", EXIT, 4, endorsement))
+
+
+def test_other_stages_keep_free_text_outcomes():
+    check([ev("valuation", ENTER, 0)], ev("valuation", EXIT, 1, "anything"))
+
+
+def test_release_after_a_clean_image():
+    assert pending_return_inspection(scanned("no_notes")) is None
+    check(scanned("no_notes"), ev("customs_release", ENTER, 5))
+
+
+@pytest.mark.parametrize("endorsement", ["densities", "suspicion"])
+def test_release_waits_for_the_return_to_inspection(endorsement):
+    history = scanned(endorsement)
+    assert pending_return_inspection(history) == endorsement
+    with pytest.raises(TransitionError, match="back to physical inspection"):
+        check(history, ev("customs_release", ENTER, 5))
+
+    # Back in inspection, but not finished yet.
+    history.append(ev("physical_inspection", ENTER, 5))
+    with pytest.raises(TransitionError, match="back to physical inspection"):
+        check(history, ev("customs_release", ENTER, 6))
+
+    history.append(ev("physical_inspection", EXIT, 7))
+    assert pending_return_inspection(history) is None
+    check(history, ev("customs_release", ENTER, 8))
+
+
+def test_return_inspection_can_be_scanned_again():
+    history = [*scanned("densities"), ev("physical_inspection", ENTER, 5)]
+    history.append(ev("physical_inspection", EXIT, 6))
+    check(history, ev("xray_scan", ENTER, 7))
+    history += [ev("xray_scan", ENTER, 7), ev("xray_scan", EXIT, 8, "densities")]
+    # The latest scan asks for another return to inspection.
+    with pytest.raises(TransitionError, match="back to physical inspection"):
+        check(history, ev("customs_release", ENTER, 9))
+
+
+def test_free_text_outcomes_from_before_endorsements_do_not_block_release():
+    history = [*INSPECTED, ev("xray_scan", ENTER, 3), ev("xray_scan", EXIT, 4, "suspect")]
+    check(history, ev("customs_release", ENTER, 5))
+
+
+def test_open_hold_blocks_release():
+    with pytest.raises(TransitionError, match="open hold"):
+        check([], ev("customs_release", ENTER, 0), has_open_hold=True)
+    # Other stages are not blocked by a hold.
+    check([], ev("valuation", ENTER, 0), has_open_hold=True)

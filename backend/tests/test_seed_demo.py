@@ -20,7 +20,7 @@ def test_demo_data_follows_the_path_rules(session):
         lane = container.shipment.declarations[0].lane
         history: list[LoggedEvent] = []
         for event in container.events:
-            new = LoggedEvent(event.stage.code, event.event_type, event.occurred_at)
+            new = LoggedEvent(event.stage.code, event.event_type, event.occurred_at, event.outcome)
             validate_event(
                 history, new, red_lane_only=event.stage.red_lane_only, lane=lane, now=now
             )

@@ -19,7 +19,16 @@ from sqlalchemy.orm import Session
 
 from app.container_number import check_digit
 from app.db import SessionLocal
-from app.models import Container, Declaration, EventType, Lane, Shipment, Stage, StageEvent
+from app.models import (
+    Container,
+    Declaration,
+    EventType,
+    Lane,
+    Shipment,
+    Stage,
+    StageEvent,
+    XrayEndorsement,
+)
 
 OWNER_CODES = ["ZZZU", "ZZYU", "ZZXU"]  # not real owner codes
 VESSELS = ["MV Demo Star", "MV Sample Bay", "MV Test Horizon"]
@@ -109,15 +118,24 @@ def seed(
                     break
                 session.add(_event(container, stage, EventType.ENTER, clock))
                 clock += duration
-                session.add(_event(container, stage, EventType.EXIT, clock))
+                outcome = XrayEndorsement.NO_NOTES if stage.code == "xray_scan" else None
+                session.add(_event(container, stage, EventType.EXIT, clock, outcome))
                 clock += timedelta(hours=rng.uniform(0, 8))  # waiting before the next stage
             created += 1
     session.commit()
     return created
 
 
-def _event(container: Container, stage: Stage, kind: EventType, at: datetime) -> StageEvent:
-    return StageEvent(container=container, stage=stage, event_type=kind, occurred_at=at)
+def _event(
+    container: Container,
+    stage: Stage,
+    kind: EventType,
+    at: datetime,
+    outcome: str | None = None,
+) -> StageEvent:
+    return StageEvent(
+        container=container, stage=stage, event_type=kind, occurred_at=at, outcome=outcome
+    )
 
 
 def main() -> None:

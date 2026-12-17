@@ -28,7 +28,14 @@ def create_container(client, **overrides) -> dict:
 
 
 def record(client, number: str, stage: str, event_type: str, at, **extra):
+    """Record a stage event.
+
+    An X-ray exit needs an endorsement; tests that do not care about it get a
+    clean image ("no_notes"). Pass ``outcome=None`` to send none.
+    """
     body = {"stage_code": stage, "event_type": event_type, "occurred_at": at.isoformat()}
+    if stage == "xray_scan" and event_type == "exit":
+        body["outcome"] = "no_notes"
     return client.post(f"/containers/{number}/events", json=body | extra)
 
 

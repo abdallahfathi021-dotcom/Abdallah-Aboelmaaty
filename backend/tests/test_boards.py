@@ -54,7 +54,7 @@ def test_a_return_to_inspection_is_open_from_its_own_entry(client):
     ok(record(client, number, "physical_inspection", "enter", at(0)))
     ok(record(client, number, "physical_inspection", "exit", at(2)))
     ok(record(client, number, "xray_scan", "enter", at(3)))
-    ok(record(client, number, "xray_scan", "exit", at(4)))
+    ok(record(client, number, "xray_scan", "exit", at(4), outcome="densities"))
     ok(record(client, number, "physical_inspection", "enter", at(6)))
 
     result = board(client, "customs_inspection")

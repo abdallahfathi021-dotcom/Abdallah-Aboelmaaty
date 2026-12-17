@@ -92,8 +92,10 @@ def record_stage_event(
             f"you can record events for {user.department_code} only",
         )
 
-    history = [LoggedEvent(e.stage.code, e.event_type, e.occurred_at) for e in container.events]
-    new = LoggedEvent(stage.code, body.event_type, body.occurred_at)
+    history = [
+        LoggedEvent(e.stage.code, e.event_type, e.occurred_at, e.outcome) for e in container.events
+    ]
+    new = LoggedEvent(stage.code, body.event_type, body.occurred_at, body.outcome)
     try:
         validate_event(
             history,
