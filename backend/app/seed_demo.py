@@ -12,6 +12,7 @@ benchmarks.
 
 import argparse
 import random
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -19,7 +20,18 @@ from sqlalchemy.orm import Session
 
 from app.container_number import check_digit
 from app.db import SessionLocal
-from app.models import Container, Declaration, EventType, Lane, Shipment, Stage, StageEvent
+from app.models import (
+    Container,
+    Declaration,
+    EventType,
+    Hold,
+    HoldReason,
+    Lane,
+    Shipment,
+    Stage,
+    StageEvent,
+    XrayEndorsement,
+)
 
 OWNER_CODES = ["ZZZU", "ZZYU", "ZZXU"]  # not real owner codes
 VESSELS = ["MV Demo Star", "MV Sample Bay", "MV Test Horizon"]
@@ -40,6 +52,14 @@ DEMO_HOURS = {
     "terminal_and_line_clearance": (2, 30),
     "gate_out": (0.25, 2),
 }
+# Share of each X-ray endorsement in the demo; not measured anywhere.
+ENDORSEMENT_WEIGHTS = {
+    XrayEndorsement.NO_NOTES: 75,
+    XrayEndorsement.DENSITIES: 15,
+    XrayEndorsement.SUSPICION: 10,
+}
+DEMO_OFFICERS = ["Demo Officer 1", "Demo Officer 2"]  # made-up names
+DEMO_COMMITTEE = ["Demo Member A", "Demo Member B", "Demo Member C"]
 LANE_WEIGHTS = {Lane.GREEN: 40, Lane.BLUE: 15, Lane.YELLOW: 20, Lane.RED: 25}
 
 
@@ -100,7 +120,8 @@ def seed(
             session.add(container)
             # Start somewhere in the history window; recent ones stop part-way.
             clock = now - timedelta(hours=rng.uniform(24, max(history_days, 1) * 24))
-            for stage in _path_for(lane, stages, rng):
+            hold: Hold | None = None
+            for stage, outcome in _steps(_path_for(lane, stages, rng), rng):
                 low, high = DEMO_HOURS[stage.code]
                 duration = timedelta(hours=rng.uniform(low, high))
                 if clock + duration > now:
@@ -108,16 +129,72 @@ def seed(
                         session.add(_event(container, stage, EventType.ENTER, clock))
                     break
                 session.add(_event(container, stage, EventType.ENTER, clock))
+                if hold is not None and stage.code == "physical_inspection":
+                    # Opened in the yard: the movement officer and the
+                    # committee lift the hold once the return inspection ends.
+                    _close_demo_hold(hold, clock + duration, rng)
+                    hold = None
                 clock += duration
-                session.add(_event(container, stage, EventType.EXIT, clock))
+                exit_event = _event(container, stage, EventType.EXIT, clock, outcome)
+                session.add(exit_event)
+                if outcome is XrayEndorsement.SUSPICION:
+                    hold = _demo_hold(container, stage, exit_event, rng)
+                    session.add(hold)
                 clock += timedelta(hours=rng.uniform(0, 8))  # waiting before the next stage
             created += 1
     session.commit()
     return created
 
 
-def _event(container: Container, stage: Stage, kind: EventType, at: datetime) -> StageEvent:
-    return StageEvent(container=container, stage=stage, event_type=kind, occurred_at=at)
+def _steps(path: list[Stage], rng: random.Random) -> Iterator[tuple[Stage, XrayEndorsement | None]]:
+    """The stages to walk, with the X-ray endorsement on the scan.
+
+    After densities or suspicion the container goes back to physical
+    inspection before carrying on along its path.
+    """
+    inspection = next((s for s in path if s.code == "physical_inspection"), None)
+    for stage in path:
+        if stage.code != "xray_scan":
+            yield stage, None
+            continue
+        endorsement = rng.choices(
+            list(ENDORSEMENT_WEIGHTS), weights=list(ENDORSEMENT_WEIGHTS.values())
+        )[0]
+        yield stage, endorsement
+        if endorsement.needs_return_inspection and inspection is not None:
+            yield inspection, None
+
+
+def _demo_hold(container: Container, stage: Stage, event: StageEvent, rng: random.Random) -> Hold:
+    serial = rng.randrange(10**6)
+    return Hold(
+        container=container,
+        reason=HoldReason.XRAY_SUSPICION,
+        report_number=f"DEMO-RPT-{serial:06d}",
+        memo_number=f"DEMO-MEMO-{serial:06d}",
+        raised_by_event=event,
+        raised_at=event.occurred_at,
+        raised_department_id=stage.department_id,
+    )
+
+
+def _close_demo_hold(hold: Hold, at: datetime, rng: random.Random) -> None:
+    hold.closed_at = at
+    hold.movement_officer = rng.choice(DEMO_OFFICERS)
+    hold.committee_members = rng.sample(DEMO_COMMITTEE, 2)
+    hold.close_notes = "Synthetic demo case."
+
+
+def _event(
+    container: Container,
+    stage: Stage,
+    kind: EventType,
+    at: datetime,
+    outcome: str | None = None,
+) -> StageEvent:
+    return StageEvent(
+        container=container, stage=stage, event_type=kind, occurred_at=at, outcome=outcome
+    )
 
 
 def main() -> None:

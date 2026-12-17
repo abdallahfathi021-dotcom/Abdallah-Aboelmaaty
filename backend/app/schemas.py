@@ -4,10 +4,10 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app import container_number
-from app.models import AlertKind, EventType, Lane, UserRole
+from app.models import AlertKind, EventType, HoldReason, Lane, UserRole, XrayEndorsement
 
 
 class ORMModel(BaseModel):
@@ -112,8 +112,29 @@ class StageEventCreate(BaseModel):
     stage_code: str
     event_type: EventType
     occurred_at: AwareDatetime
+    # For an X-ray exit: the endorsement, one of no_notes, densities, suspicion.
     outcome: str | None = Field(default=None, max_length=100)
     notes: str | None = Field(default=None, max_length=2000)
+    # Only with a "suspicion" endorsement: the X-ray unit's report (محضر) and
+    # suspicion memo (مذكرة اشتباه). Both open a hold on the container.
+    report_number: str | None = Field(default=None, min_length=1, max_length=50)
+    memo_number: str | None = Field(default=None, min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def suspicion_papers(self) -> "StageEventCreate":
+        suspicion = (
+            self.stage_code == "xray_scan"
+            and self.event_type is EventType.EXIT
+            and self.outcome == XrayEndorsement.SUSPICION
+        )
+        papers = (self.report_number, self.memo_number)
+        if suspicion and None in papers:
+            raise ValueError("a suspicion endorsement needs report_number and memo_number")
+        if not suspicion and papers != (None, None):
+            raise ValueError(
+                "report_number and memo_number go only with an X-ray exit endorsed suspicion"
+            )
+        return self
 
 
 class StageEventOut(ORMModel):
@@ -129,6 +150,48 @@ class StageEventOut(ORMModel):
     recorded_by: str | None = Field(validation_alias="recorded_by_username")
 
 
+class HoldOut(ORMModel):
+    id: int
+    container_number: str
+    reason: HoldReason
+    status: Literal["open", "closed"]
+    report_number: str
+    memo_number: str
+    raised_at: datetime
+    raised_department_code: str
+    raised_by: str | None = Field(validation_alias="raised_by_username")
+    closed_at: datetime | None
+    movement_officer: str | None
+    committee_members: list[str] | None
+    close_notes: str | None
+    closed_by: str | None = Field(validation_alias="closed_by_username")
+
+
+class HoldClose(BaseModel):
+    """Lifting a hold: the movement officer and the committee sign."""
+
+    closed_at: AwareDatetime
+    movement_officer: str = Field(min_length=1, max_length=200)
+    committee_members: list[str] = Field(min_length=1, max_length=20)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("movement_officer")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("movement_officer is empty")
+        return value
+
+    @field_validator("committee_members")
+    @classmethod
+    def names(cls, value: list[str]) -> list[str]:
+        names = [name.strip() for name in value]
+        if any(not name or len(name) > 200 for name in names):
+            raise ValueError("each committee member needs a name of 1 to 200 characters")
+        return names
+
+
 class StageVisitOut(BaseModel):
     stage_code: str
     stage_name: str
@@ -137,6 +200,11 @@ class StageVisitOut(BaseModel):
     exited_at: datetime | None
     is_open: bool
     dwell_seconds: int
+    # Recorded at exit; for an X-ray scan, the endorsement.
+    outcome: str | None = None
+    # A physical inspection visit that is a return after an X-ray endorsed
+    # densities or suspicion; None for the first inspection.
+    after_xray: XrayEndorsement | None = None
 
 
 class StageTotalOut(BaseModel):
@@ -155,6 +223,12 @@ class TimelineOut(BaseModel):
     current: list[StageVisitOut]
     visits: list[StageVisitOut]
     stage_totals: list[StageTotalOut]
+    # Endorsement of the latest X-ray scan, if the container was scanned.
+    xray_endorsement: XrayEndorsement | None = None
+    # Set while the container still has to go back to physical inspection
+    # because of that endorsement; release waits for it.
+    return_inspection_pending: XrayEndorsement | None = None
+    holds: list[HoldOut] = []
     as_of: datetime
 
 
@@ -177,6 +251,10 @@ class BoardContainerOut(BaseModel):
     dwell_seconds: int
     # None when the stage has no target time yet.
     over_target: bool | None
+    # In physical inspection: the X-ray endorsement that sent it back, if
+    # this is a return after X-ray rather than the first inspection.
+    after_xray: XrayEndorsement | None = None
+    open_hold: bool = False
 
 
 class DepartmentBoardOut(BaseModel):

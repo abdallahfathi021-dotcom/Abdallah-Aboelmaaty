@@ -30,6 +30,7 @@ backend/
     transitions.py      rules checked before a stage event is accepted
     dwell.py            dwell and waiting time calculation
     boards.py           department dashboards: open visits and daily counts
+    holds.py            holds on release (X-ray suspicion): opening and closing
     alerts.py           when a delay alert is due, opened and closed
     alert_job.py        periodic alert check (python -m app.alert_job)
     kpis.py             release-time KPIs: median and 90th percentile
@@ -135,7 +136,9 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | PATCH | `/declarations/{id}/lane` | Record the risk lane: green, blue, yellow or red |
 | POST, GET | `/containers`, `/containers/{number}` | Register a container (ISO 6346 number) |
 | POST, GET | `/containers/{number}/events` | Record or list stage enter/exit events |
-| GET | `/containers/{number}/timeline` | Current stage, dwell per stage, waiting and elapsed time |
+| GET | `/containers/{number}/timeline` | Current stage, dwell per stage, waiting and elapsed time, X-ray endorsement and holds |
+| GET | `/containers/{number}/holds`, `/holds` | A container's holds, or open (or closed, or all) holds across containers |
+| POST | `/holds/{id}/close` | Lift a hold with the movement officer's and committee's signatures |
 | GET | `/departments/{code}/containers` | Department dashboard: containers in its stages now, oldest first, and counts per stage |
 | GET | `/alerts` | Delay alerts, filtered by department, status and kind |
 | GET | `/kpis/release-times`, `/kpis/release-times.csv` | Release-time KPIs for a date range, by stage, department and lane |
@@ -154,6 +157,29 @@ curl -X POST localhost:8000/containers/ZZZU0000010/events \
 ```
 
 An event is refused with `409 Conflict` if it would make the path inconsistent: entering a stage the container is already in, leaving one it is not in, going back in time within a stage, X-ray for a non-red-lane container, or anything after gate-out.
+
+### Inspection, X-ray and holds
+
+The rules follow Damietta's order (see the study, stage 7):
+
+- **Inspection before X-ray.** `xray_scan` can only be entered after a physical inspection visit has been exited.
+- **Endorsement on the scan.** The X-ray exit must carry the specialist's endorsement as `outcome`: `no_notes` (لا ملاحظات), `densities` (كثافات) or `suspicion` (اشتباه).
+- **Return to inspection.** After `densities` or `suspicion`, `customs_release` is refused until the container has gone back to physical inspection and left it again.
+- **Suspicion hold.** A `suspicion` exit must also carry `report_number` and `memo_number` (the report and the suspicion memo). It opens a hold raised by the X-ray unit and handed to the movement officer, and `customs_release` is refused while the hold is open. The movement officer and the case committee lift it with `POST /holds/{id}/close` once the container has been brought back to physical inspection; the inspection unit, a supervisor or an admin records that.
+
+```bash
+curl -X POST localhost:8000/containers/ZZZU0000010/events \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"stage_code": "xray_scan", "event_type": "exit", "occurred_at": "2026-03-01T11:00:00+02:00",
+       "outcome": "suspicion", "report_number": "TEST-RPT-1", "memo_number": "TEST-MEMO-1"}'
+
+curl -X POST localhost:8000/holds/1/close \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"closed_at": "2026-03-01T15:00:00+02:00", "movement_officer": "Test Officer",
+       "committee_members": ["Test Member A", "Test Member B"]}'
+```
+
+The timeline shows the endorsement of each scan, marks an inspection visit that is a return after X-ray, and lists the holds. On the department board an inspection row carries `after_xray` (the endorsement that sent it back, or `null` for a first inspection) and every row `open_hold`. Sample-based inspection under decree 548 of 2025 is not modelled yet.
 
 ### Logins and roles
 

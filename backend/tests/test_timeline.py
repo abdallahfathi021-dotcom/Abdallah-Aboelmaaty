@@ -66,3 +66,33 @@ def test_timeline_of_a_container_with_no_events(client):
     assert timeline["visits"] == []
     assert timeline["elapsed_seconds"] == 0
     assert timeline["lane"] is None
+
+
+def test_timeline_shows_the_xray_endorsement_and_holds(client):
+    shipment = create_shipment(client)
+    set_lane(client, shipment["id"], "red")
+    number = create_container(client, shipment_id=shipment["id"])["number"]
+    papers = {"report_number": "TEST-RPT-0003", "memo_number": "TEST-MEMO-0003"}
+    for response in [
+        record(client, number, "physical_inspection", "enter", at(0)),
+        record(client, number, "physical_inspection", "exit", at(1)),
+        record(client, number, "xray_scan", "enter", at(2)),
+        record(client, number, "xray_scan", "exit", at(3), outcome="suspicion", **papers),
+    ]:
+        assert response.status_code == 201, response.text
+
+    timeline = client.get(f"/containers/{number}/timeline").json()
+    assert timeline["xray_endorsement"] == "suspicion"
+    assert timeline["return_inspection_pending"] == "suspicion"
+    [hold] = timeline["holds"]
+    assert hold["status"] == "open"
+    assert hold["report_number"] == "TEST-RPT-0003"
+    scan = next(v for v in timeline["visits"] if v["stage_code"] == "xray_scan")
+    assert scan["outcome"] == "suspicion"
+
+    assert record(client, number, "physical_inspection", "enter", at(4)).status_code == 201
+    timeline = client.get(f"/containers/{number}/timeline").json()
+    inspections = [v for v in timeline["visits"] if v["stage_code"] == "physical_inspection"]
+    assert [v["after_xray"] for v in inspections] == [None, "suspicion"]
+    # Back in inspection but not finished: release still waits.
+    assert timeline["return_inspection_pending"] == "suspicion"

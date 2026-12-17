@@ -1,6 +1,6 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Timeline } from "../api/types";
+import type { StageVisit, Timeline } from "../api/types";
 import { CONTAINER, STAGES } from "../test/fixtures";
 import { mockApi, renderAt } from "../test/render";
 import { TimelinePage } from "./TimelinePage";
@@ -114,5 +114,62 @@ describe("TimelinePage", () => {
     expect(screen.getAllByText("الفحص بالأشعة").length).toBeGreaterThan(0);
     expect(document.documentElement).toHaveAttribute("dir", "rtl");
     expect(document.documentElement).toHaveAttribute("lang", "ar");
+  });
+
+  it("shows a suspicion endorsement, the pending return and the open hold", async () => {
+    const [inspection, xray] = IN_XRAY.visits as [StageVisit, StageVisit];
+    const scanned: StageVisit = {
+      ...xray,
+      exited_at: "2026-03-01T14:00:00Z",
+      is_open: false,
+      dwell_seconds: HOUR,
+      outcome: "suspicion",
+    };
+    const back: StageVisit = {
+      ...inspection,
+      entered_at: "2026-03-01T15:00:00Z",
+      exited_at: null,
+      is_open: true,
+      dwell_seconds: HOUR,
+      after_xray: "suspicion",
+    };
+    mockTimeline({
+      ...IN_XRAY,
+      current: [back],
+      visits: [inspection, scanned, back],
+      xray_endorsement: "suspicion",
+      return_inspection_pending: "suspicion",
+      holds: [
+        {
+          id: 1,
+          container_number: CONTAINER,
+          reason: "xray_suspicion",
+          status: "open",
+          report_number: "TEST-RPT-0001",
+          memo_number: "TEST-MEMO-0001",
+          raised_at: "2026-03-01T14:00:00Z",
+          raised_department_code: "customs_xray",
+          raised_by: "xray1",
+          closed_at: null,
+          movement_officer: null,
+          committee_members: null,
+          close_notes: null,
+          closed_by: null,
+        },
+      ],
+    });
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+
+    expect(
+      await screen.findByText(
+        "X-ray endorsement Suspicion: must go back to physical inspection before release.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText("Open hold: X-ray suspicion, release is blocked")).toBeVisible();
+    expect(screen.getByText(/Report TEST-RPT-0001, suspicion memo TEST-MEMO-0001/)).toBeVisible();
+    expect(screen.getByText("Return after X-ray (Suspicion)")).toBeVisible();
+    const steps = screen.getAllByRole("listitem").filter((li) => li.classList.contains("step"));
+    const xrayStep = steps.find((li) => li.textContent?.includes("X-ray scan"))!;
+    expect(xrayStep).toHaveTextContent("X-ray endorsement: Suspicion");
   });
 });

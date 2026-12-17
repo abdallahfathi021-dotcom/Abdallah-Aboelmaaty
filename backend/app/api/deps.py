@@ -55,3 +55,22 @@ def require_role(*roles: UserRole) -> Callable[[User], User]:
 RecorderUser = Annotated[User, Depends(require_role(UserRole.DEPARTMENT, UserRole.ADMIN))]
 AdminUser = Annotated[User, Depends(require_role(UserRole.ADMIN))]
 SupervisorUser = Annotated[User, Depends(require_role(UserRole.SUPERVISOR, UserRole.ADMIN))]
+
+
+# Lifting a hold is recorded by the inspection unit (the container is opened
+# in its yard), or by a supervisor or admin.
+HOLD_CLOSER_DEPARTMENTS = frozenset({"customs_inspection"})
+
+
+def require_hold_closer(user: CurrentUser) -> User:
+    if user.role in (UserRole.SUPERVISOR, UserRole.ADMIN):
+        return user
+    if user.department_code in HOLD_CLOSER_DEPARTMENTS:
+        return user
+    raise HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        "a hold is closed by the inspection unit, a supervisor or an admin",
+    )
+
+
+HoldCloser = Annotated[User, Depends(require_hold_closer)]

@@ -9,9 +9,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from app.models import EventType, Lane
+from app.models import EventType, Lane, XrayEndorsement
 
 FINAL_STAGE = "gate_out"
+INSPECTION_STAGE = "physical_inspection"
+XRAY_STAGE = "xray_scan"
+RELEASE_STAGE = "customs_release"
 # Clocks in different departments drift; allow a little time in the future.
 MAX_CLOCK_SKEW = timedelta(minutes=5)
 
@@ -25,6 +28,7 @@ class LoggedEvent:
     stage_code: str
     event_type: EventType
     occurred_at: datetime
+    outcome: str | None = None
 
 
 def open_stages(events: Iterable[LoggedEvent]) -> dict[str, datetime]:
@@ -38,6 +42,55 @@ def open_stages(events: Iterable[LoggedEvent]) -> dict[str, datetime]:
     return current
 
 
+def xray_endorsement(event: LoggedEvent) -> XrayEndorsement | None:
+    """The endorsement on an X-ray exit, or None for any other event.
+
+    Events recorded before endorsements were required carry free text; they
+    count as no endorsement.
+    """
+    if event.stage_code != XRAY_STAGE or event.event_type is not EventType.EXIT:
+        return None
+    try:
+        return XrayEndorsement(event.outcome)
+    except ValueError:
+        return None
+
+
+def pending_return_inspection(history: Iterable[LoggedEvent]) -> XrayEndorsement | None:
+    """The X-ray endorsement still waiting for its return to physical inspection.
+
+    After "densities" or "suspicion" the container goes back to physical
+    inspection and is opened in the yard. This returns that endorsement until
+    a later physical inspection visit has been exited, and None otherwise.
+    """
+    pending: XrayEndorsement | None = None
+    for event in sorted(history, key=lambda e: e.occurred_at):
+        endorsement = xray_endorsement(event)
+        if endorsement is not None:
+            pending = endorsement if endorsement.needs_return_inspection else None
+        elif event.stage_code == INSPECTION_STAGE and event.event_type is EventType.EXIT:
+            pending = None
+    return pending
+
+
+def return_after_xray(
+    history: Iterable[LoggedEvent], inspection_entered_at: datetime
+) -> XrayEndorsement | None:
+    """Why a physical inspection visit is a return after X-ray, if it is one.
+
+    The latest X-ray endorsement before the visit began, when it was
+    densities or suspicion. None for the first inspection, before any scan.
+    """
+    latest: XrayEndorsement | None = None
+    for event in sorted(history, key=lambda e: e.occurred_at):
+        if event.occurred_at > inspection_entered_at:
+            break
+        latest = xray_endorsement(event) or latest
+    if latest is None or not latest.needs_return_inspection:
+        return None
+    return latest
+
+
 def validate_event(
     history: list[LoggedEvent],
     new: LoggedEvent,
@@ -45,8 +98,13 @@ def validate_event(
     red_lane_only: bool,
     lane: Lane | None,
     now: datetime,
+    has_open_hold: bool = False,
 ) -> None:
-    """Raise ``TransitionError`` if ``new`` cannot follow ``history``."""
+    """Raise ``TransitionError`` if ``new`` cannot follow ``history``.
+
+    ``has_open_hold`` says whether the container has a hold that is not
+    closed yet (an X-ray suspicion); release is refused while it does.
+    """
     if new.occurred_at > now + MAX_CLOCK_SKEW:
         raise TransitionError("event time is in the future")
 
@@ -64,8 +122,40 @@ def validate_event(
             raise TransitionError("container is already in this stage")
         if red_lane_only and lane is not None and lane is not Lane.RED:
             raise TransitionError(f"stage applies to the red lane only, container is {lane}")
+        _check_order(history, new, has_open_hold=has_open_hold)
     else:
         if entered_at is None:
             raise TransitionError("container is not in this stage")
         if new.occurred_at < entered_at:
             raise TransitionError("exit is earlier than entry")
+        if new.stage_code == XRAY_STAGE and xray_endorsement(new) is None:
+            allowed = ", ".join(e.value for e in XrayEndorsement)
+            raise TransitionError(f"X-ray exit needs an endorsement as outcome: one of {allowed}")
+
+
+def _check_order(history: list[LoggedEvent], new: LoggedEvent, *, has_open_hold: bool) -> None:
+    """Damietta order: physical inspection, then X-ray, then release.
+
+    Inspection always starts before X-ray (a sample is taken first). After an
+    X-ray endorsement of densities or suspicion the container returns to
+    inspection, and release waits until that return visit is finished and,
+    for a suspicion, until the hold is closed.
+    """
+    if new.stage_code == XRAY_STAGE:
+        inspected = any(
+            e.stage_code == INSPECTION_STAGE
+            and e.event_type is EventType.EXIT
+            and e.occurred_at <= new.occurred_at
+            for e in history
+        )
+        if not inspected:
+            raise TransitionError("X-ray scan needs a finished physical inspection first")
+    elif new.stage_code == RELEASE_STAGE:
+        pending = pending_return_inspection(history)
+        if pending is not None:
+            raise TransitionError(
+                f"X-ray endorsement was {pending}: the container must go back to "
+                "physical inspection and leave it before release"
+            )
+        if has_open_hold:
+            raise TransitionError("container has an open hold (X-ray suspicion)")

@@ -6,6 +6,7 @@ from app.api import (
     boards,
     containers,
     health,
+    holds,
     kpis,
     reference,
     shipments,
@@ -22,6 +23,7 @@ def create_app() -> FastAPI:
     app.include_router(reference.router)
     app.include_router(shipments.router)
     app.include_router(containers.router)
+    app.include_router(holds.router)
     app.include_router(boards.router)
     app.include_router(alerts.router)
     app.include_router(kpis.router)

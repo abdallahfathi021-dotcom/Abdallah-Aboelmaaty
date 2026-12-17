@@ -97,4 +97,28 @@ describe("DepartmentBoardPage", () => {
       await screen.findByText("No containers are in this department's stages right now."),
     ).toBeVisible();
   });
+
+  it("marks a return to inspection after X-ray and a container on hold", async () => {
+    const inspection: DepartmentBoard = {
+      ...BOARD,
+      department: { ...BOARD.department, code: "customs_inspection" },
+      containers: [
+        { ...BOARD.containers[0]!, stage_code: "physical_inspection", after_xray: "densities" },
+        {
+          ...BOARD.containers[1]!,
+          stage_code: "physical_inspection",
+          after_xray: "suspicion",
+          open_hold: true,
+        },
+      ],
+    };
+    mockApi({ "/departments/customs_inspection/containers": { body: inspection } });
+    renderAt("/departments/customs_inspection", "/departments/:code", <DepartmentBoardPage />);
+
+    const rows = within(await screen.findByRole("table")).getAllByRole("row").slice(1);
+    expect(rows[0]).toHaveTextContent("Return after X-ray (Densities)");
+    expect(rows[0]).not.toHaveTextContent("On hold");
+    expect(rows[1]).toHaveTextContent("Return after X-ray (Suspicion)");
+    expect(rows[1]).toHaveTextContent("On hold");
+  });
 });

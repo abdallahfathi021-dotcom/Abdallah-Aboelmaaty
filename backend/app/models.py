@@ -43,6 +43,22 @@ class EventType(enum.StrEnum):
     EXIT = "exit"
 
 
+class XrayEndorsement(enum.StrEnum):
+    """What the X-ray specialist writes on the image, recorded on the scan's exit."""
+
+    NO_NOTES = "no_notes"  # لا ملاحظات: clean image, the container continues
+    DENSITIES = "densities"  # كثافات: unexplained dense areas, back to inspection
+    SUSPICION = "suspicion"  # اشتباه: back to inspection, report and memo, hold
+
+    @property
+    def needs_return_inspection(self) -> bool:
+        return self is not XrayEndorsement.NO_NOTES
+
+
+class HoldReason(enum.StrEnum):
+    XRAY_SUSPICION = "xray_suspicion"
+
+
 class UserRole(enum.StrEnum):
     """What a user account may do."""
 
@@ -243,6 +259,77 @@ class Alert(Base):
     container: Mapped[Container] = relationship()
     stage: Mapped[Stage] = relationship()
     department: Mapped[Department] = relationship()
+
+
+class Hold(Base):
+    """Something that stops a container from being released until it is lifted.
+
+    The first kind is an X-ray suspicion: the X-ray specialist endorses the
+    image "suspicion", writes a report (محضر) and a suspicion memo (مذكرة
+    اشتباه), and hands the case over to the movement officer (مأمور الحركة).
+    The container is brought down in the yard and opened, and the movement
+    officer closes the hold together with a committee formed for the case,
+    all of whom sign. Release is refused while a hold is open.
+    """
+
+    __tablename__ = "holds"
+    __table_args__ = (
+        CheckConstraint(
+            "(closed_at IS NULL) = (movement_officer IS NULL)"
+            " AND (closed_at IS NULL) = (committee_members IS NULL)",
+            name="closed_with_signatures",
+        ),
+        CheckConstraint("closed_at IS NULL OR closed_at >= raised_at", name="closed_after_raised"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    container_id: Mapped[int] = mapped_column(ForeignKey("containers.id"), index=True)
+    reason: Mapped[HoldReason] = mapped_column(_enum(HoldReason, "hold_reason"))
+    report_number: Mapped[str] = mapped_column(String(50))
+    memo_number: Mapped[str] = mapped_column(String(50))
+    # The X-ray exit that raised it; its time is when the hold began.
+    raised_by_event_id: Mapped[int] = mapped_column(ForeignKey("stage_events.id"), unique=True)
+    raised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Department that raised it (the X-ray unit), and the user who recorded it.
+    raised_department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"))
+    raised_by_id: Mapped[int | None] = mapped_column("raised_by", ForeignKey("users.id"))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Names as signed on the closing record. Free text, synthetic in tests and demo.
+    movement_officer: Mapped[str | None] = mapped_column(String(200))
+    committee_members: Mapped[list[str] | None] = mapped_column(JSONB)
+    close_notes: Mapped[str | None] = mapped_column(Text)
+    closed_by_id: Mapped[int | None] = mapped_column("closed_by", ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    container: Mapped[Container] = relationship()
+    raised_by_event: Mapped[StageEvent] = relationship()
+    raised_department: Mapped[Department] = relationship()
+    raised_by: Mapped["User | None"] = relationship(foreign_keys=[raised_by_id])
+    closed_by: Mapped["User | None"] = relationship(foreign_keys=[closed_by_id])
+
+    @property
+    def is_open(self) -> bool:
+        return self.closed_at is None
+
+    @property
+    def status(self) -> str:
+        return "open" if self.is_open else "closed"
+
+    @property
+    def container_number(self) -> str:
+        return self.container.number
+
+    @property
+    def raised_department_code(self) -> str:
+        return self.raised_department.code
+
+    @property
+    def raised_by_username(self) -> str | None:
+        return self.raised_by.username if self.raised_by else None
+
+    @property
+    def closed_by_username(self) -> str | None:
+        return self.closed_by.username if self.closed_by else None
 
 
 class User(Base):

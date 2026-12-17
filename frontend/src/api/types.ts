@@ -5,6 +5,26 @@ export type Lane = "green" | "blue" | "yellow" | "red";
 
 export const LANES: readonly Lane[] = ["green", "blue", "yellow", "red"];
 
+// What the X-ray specialist writes on the image, recorded on the scan's exit.
+export type XrayEndorsement = "no_notes" | "densities" | "suspicion";
+
+export interface Hold {
+  id: number;
+  container_number: string;
+  reason: "xray_suspicion";
+  status: "open" | "closed";
+  report_number: string;
+  memo_number: string;
+  raised_at: string;
+  raised_department_code: string;
+  raised_by: string | null;
+  closed_at: string | null;
+  movement_officer: string | null;
+  committee_members: string[] | null;
+  close_notes: string | null;
+  closed_by: string | null;
+}
+
 export interface Department {
   id: number;
   code: string;
@@ -40,6 +60,10 @@ export interface StageVisit {
   exited_at: string | null;
   is_open: boolean;
   dwell_seconds: number;
+  // Recorded at exit; for an X-ray scan, the endorsement.
+  outcome?: string | null;
+  // Set on a physical inspection visit that is a return after X-ray.
+  after_xray?: XrayEndorsement | null;
 }
 
 export interface StageTotal {
@@ -58,6 +82,10 @@ export interface Timeline {
   current: StageVisit[];
   visits: StageVisit[];
   stage_totals: StageTotal[];
+  xray_endorsement?: XrayEndorsement | null;
+  // Still has to go back to physical inspection before release.
+  return_inspection_pending?: XrayEndorsement | null;
+  holds?: Hold[];
   as_of: string;
 }
 
@@ -80,6 +108,9 @@ export interface BoardContainer {
   dwell_seconds: number;
   // null while the stage has no target time.
   over_target: boolean | null;
+  // In physical inspection: the X-ray endorsement that sent it back.
+  after_xray?: XrayEndorsement | null;
+  open_hold?: boolean;
 }
 
 export interface DepartmentBoard {
