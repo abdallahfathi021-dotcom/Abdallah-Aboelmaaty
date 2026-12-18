@@ -9,9 +9,13 @@ Two kinds of alert are raised:
   container is discharged into the yard is about to end (or has ended) and
   the container is still in the port. It closes at gate-out.
 
+Both kinds are also stored, already closed, when the delay started and ended
+between two runs of the check, so no run ever saw it open: see
+``missed_alerts``.
+
 The functions here are pure, so they can be tested without a database. The
-periodic job in ``app.alert_job`` loads the events, calls ``due_alerts`` and
-``reconcile``, and writes the result.
+periodic job in ``app.alert_job`` loads the events, calls ``due_alerts``,
+``reconcile`` and ``missed_alerts``, and writes the result.
 """
 
 from collections.abc import Iterable, Mapping
@@ -79,6 +83,24 @@ class OpenAlert:
 
 
 @dataclass(frozen=True)
+class MissedAlert:
+    """An alert that was due and is over again, stored already closed."""
+
+    due: DueAlert
+    closed_at: datetime
+    reason: str
+
+
+@dataclass(frozen=True)
+class RecentExit:
+    """A container leaving a stage since the previous check."""
+
+    container_id: int
+    stage_code: str
+    occurred_at: datetime
+
+
+@dataclass(frozen=True)
 class Closing:
     alert_id: int
     closed_at: datetime
@@ -92,6 +114,24 @@ def gated_out_at(events: Iterable[LoggedEvent]) -> datetime | None:
         if e.stage_code == FINAL_STAGE and e.event_type is EventType.EXIT
     ]
     return min(exits, default=None)
+
+
+def _storage_window(
+    events: Iterable[LoggedEvent], storage: StoragePolicy | None
+) -> tuple[datetime, datetime, datetime] | None:
+    """Discharge into the yard, end of free storage, and start of the warning."""
+    if storage is None:
+        return None
+    yard_entries = [
+        e.occurred_at
+        for e in events
+        if e.stage_code == STORAGE_STAGE and e.event_type is EventType.ENTER
+    ]
+    if not yard_entries:
+        return None
+    discharged_at = min(yard_entries)
+    free_until = discharged_at + timedelta(days=storage.free_days)
+    return discharged_at, free_until, free_until - timedelta(days=storage.warning_days)
 
 
 def due_alerts(
@@ -120,18 +160,10 @@ def due_alerts(
                 key = AlertKey(AlertKind.STAGE_OVER_TARGET, container_id, visit.stage_code)
                 due[key] = DueAlert(key, visit.entered_at, deadline, deadline, hours)
 
-        if storage is None:
+        window = _storage_window(events, storage)
+        if window is None:
             continue
-        yard_entries = [
-            e.occurred_at
-            for e in events
-            if e.stage_code == STORAGE_STAGE and e.event_type is EventType.ENTER
-        ]
-        if not yard_entries:
-            continue
-        discharged_at = min(yard_entries)
-        free_until = discharged_at + timedelta(days=storage.free_days)
-        warn_from = free_until - timedelta(days=storage.warning_days)
+        discharged_at, free_until, warn_from = window
         if now >= warn_from:
             key = AlertKey(AlertKind.FREE_STORAGE_ENDING, container_id, STORAGE_STAGE)
             due[key] = DueAlert(key, discharged_at, free_until, warn_from)
@@ -185,3 +217,83 @@ def reconcile(
 
     to_open = [d for key, d in due.items() if key not in still_open]
     return to_open, to_close
+
+
+def missed_alerts(
+    events_by_container: Mapping[int, list[LoggedEvent]],
+    recent_exits: Iterable[RecentExit],
+    targets: Mapping[str, int],
+    storage: StoragePolicy | None,
+    known: Iterable[tuple[AlertKind, int, str, datetime]],
+) -> list[MissedAlert]:
+    """Alerts that became due and stopped being due between two checks.
+
+    Only visits that ended with one of ``recent_exits`` are looked at, so a
+    new or changed target is not applied to the whole history. ``known``
+    holds the (kind, container, stage, visit entry) of every alert already
+    stored, so a delay that a run saw open is never stored twice.
+
+    * ``stage_over_target``: the visit lasted longer than the stage's target.
+      It opened at the deadline and closed when the container left the stage.
+    * ``free_storage_ending``: the container gated out after the storage
+      warning started. It opened at the start of the warning and closed at
+      gate-out.
+    """
+    seen = set(known)
+    missed: list[MissedAlert] = []
+    for exit_ in sorted(
+        set(recent_exits), key=lambda e: (e.container_id, e.occurred_at, e.stage_code)
+    ):
+        events = events_by_container.get(exit_.container_id, [])
+        for found in (
+            _missed_over_target(exit_, events, targets),
+            _missed_storage(exit_, events, storage),
+        ):
+            if found is None:
+                continue
+            key = found.due.key
+            identity = (key.kind, key.container_id, key.stage_code, found.due.visit_entered_at)
+            if identity not in seen:
+                seen.add(identity)
+                missed.append(found)
+    return missed
+
+
+def _missed_over_target(
+    exit_: RecentExit, events: list[LoggedEvent], targets: Mapping[str, int]
+) -> MissedAlert | None:
+    hours = targets.get(exit_.stage_code)
+    if hours is None:
+        return None
+    visit = next(
+        (
+            v
+            for v in build_visits(events)
+            if v.stage_code == exit_.stage_code and v.exited_at == exit_.occurred_at
+        ),
+        None,
+    )
+    if visit is None or visit.exited_at is None:
+        return None
+    deadline = visit.entered_at + timedelta(hours=hours)
+    if visit.exited_at <= deadline:
+        return None
+    key = AlertKey(AlertKind.STAGE_OVER_TARGET, exit_.container_id, exit_.stage_code)
+    due = DueAlert(key, visit.entered_at, deadline, deadline, hours)
+    return MissedAlert(due, visit.exited_at, CloseReason.LEFT_STAGE)
+
+
+def _missed_storage(
+    exit_: RecentExit, events: list[LoggedEvent], storage: StoragePolicy | None
+) -> MissedAlert | None:
+    if exit_.stage_code != FINAL_STAGE or gated_out_at(events) != exit_.occurred_at:
+        return None
+    window = _storage_window(events, storage)
+    if window is None:
+        return None
+    discharged_at, free_until, warn_from = window
+    if exit_.occurred_at <= warn_from:
+        return None
+    key = AlertKey(AlertKind.FREE_STORAGE_ENDING, exit_.container_id, STORAGE_STAGE)
+    due = DueAlert(key, discharged_at, free_until, warn_from)
+    return MissedAlert(due, exit_.occurred_at, CloseReason.GATED_OUT)

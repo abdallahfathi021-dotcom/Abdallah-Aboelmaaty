@@ -1,8 +1,10 @@
 """Periodic delay-alert check.
 
 Finds containers over their stage target and containers whose free storage
-period is ending, and opens or closes rows in ``alerts`` to match. Running
-it twice in a row changes nothing the second time.
+period is ending, and opens or closes rows in ``alerts`` to match. A delay
+that started and ended since the previous run is stored already closed, so
+alert history does not depend on how often the check runs. Running it twice
+in a row changes nothing the second time.
 
     python -m app.alert_job          # one check, then exit (for cron)
     python -m app.alert_job --loop   # check every ALERT_CHECK_INTERVAL_SECONDS
@@ -13,22 +15,24 @@ import logging
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.alerts import (
     STORAGE_STAGE,
     AlertKey,
     OpenAlert,
+    RecentExit,
     StoragePolicy,
     due_alerts,
+    missed_alerts,
     reconcile,
 )
 from app.config import Settings, get_settings
 from app.db import SessionLocal
-from app.models import Alert, EventType, Stage, StageEvent
+from app.models import Alert, AlertCheck, EventType, Stage, StageEvent
 from app.transitions import FINAL_STAGE, LoggedEvent
 
 log = logging.getLogger(__name__)
@@ -37,12 +41,20 @@ log = logging.getLogger(__name__)
 # instead of racing each other.
 _LOCK_KEY = 4_004_001
 
+# An event is recorded in its own short transaction. One that started just
+# before the previous run but committed after it carries a recorded_at a
+# little older than that run, so the window looks back this far further.
+# Looking at an exit twice is harmless: alerts already stored are skipped.
+RECORDING_OVERLAP = timedelta(minutes=10)
+
 
 @dataclass(frozen=True)
 class CheckResult:
     opened: int
     closed: int
     open_now: int
+    # Stored already closed: the delay started and ended since the last run.
+    missed: int = 0
 
 
 def storage_policy(settings: Settings) -> StoragePolicy | None:
@@ -113,17 +125,99 @@ def run_check(session: Session, now: datetime, storage: StoragePolicy | None) ->
                 target_hours=item.target_hours,
             )
         )
+    session.flush()
+
+    missed = _store_missed(session, now, stages, targets, storage)
+    session.add(
+        AlertCheck(checked_at=now, opened=len(to_open), closed=len(to_close), missed=missed)
+    )
     session.commit()
-    return CheckResult(len(to_open), len(to_close), len(due))
+    return CheckResult(len(to_open), len(to_close), len(due), missed)
+
+
+def _store_missed(
+    session: Session,
+    now: datetime,
+    stages: dict[str, Stage],
+    targets: dict[str, int],
+    storage: StoragePolicy | None,
+) -> int:
+    """Store, already closed, the delays no run saw open. Returns how many.
+
+    Only exits that are new since the previous run are looked at: those that
+    happened after it, or were recorded after it. The very first run has no
+    previous run and looks at nothing, so history from before the check was
+    set up is never back-filled.
+    """
+    previous = session.scalars(select(AlertCheck).order_by(AlertCheck.id.desc()).limit(1)).first()
+    exit_stages = set(targets)
+    if storage is not None:
+        exit_stages.add(FINAL_STAGE)
+    if previous is None or not exit_stages:
+        return 0
+
+    recent_query = (
+        select(StageEvent.container_id, Stage.code, StageEvent.occurred_at)
+        .join(Stage, StageEvent.stage_id == Stage.id)
+        .where(Stage.code.in_(exit_stages))
+        .where(StageEvent.event_type == EventType.EXIT)
+        .where(StageEvent.occurred_at <= now)
+        .where(
+            or_(
+                StageEvent.occurred_at > previous.checked_at,
+                StageEvent.recorded_at > previous.ran_at - RECORDING_OVERLAP,
+            )
+        )
+    )
+    recent = [RecentExit(c, code, at) for c, code, at in session.execute(recent_query)]
+    if not recent:
+        return 0
+
+    container_ids = {e.container_id for e in recent}
+    wanted = exit_stages | ({STORAGE_STAGE} if storage is not None else set())
+    events: dict[int, list[LoggedEvent]] = defaultdict(list)
+    for container_id, code, event_type, occurred_at in session.execute(
+        select(StageEvent.container_id, Stage.code, StageEvent.event_type, StageEvent.occurred_at)
+        .join(Stage, StageEvent.stage_id == Stage.id)
+        .where(Stage.code.in_(wanted))
+        .where(StageEvent.container_id.in_(container_ids))
+    ):
+        events[container_id].append(LoggedEvent(code, event_type, occurred_at))
+
+    known = session.execute(
+        select(Alert.kind, Alert.container_id, Stage.code, Alert.visit_entered_at)
+        .join(Stage, Alert.stage_id == Stage.id)
+        .where(Alert.container_id.in_(container_ids))
+    )
+    missed = missed_alerts(events, recent, targets, storage, [tuple(row) for row in known])
+
+    for item in missed:
+        stage = stages[item.due.key.stage_code]
+        session.add(
+            Alert(
+                kind=item.due.key.kind,
+                container_id=item.due.key.container_id,
+                stage_id=stage.id,
+                department_id=stage.department_id,
+                visit_entered_at=item.due.visit_entered_at,
+                due_at=item.due.due_at,
+                opened_at=item.due.opened_at,
+                closed_at=item.closed_at,
+                close_reason=item.reason,
+                target_hours=item.due.target_hours,
+            )
+        )
+    return len(missed)
 
 
 def check_once(settings: Settings) -> CheckResult:
     with SessionLocal() as session:
         result = run_check(session, datetime.now(UTC), storage_policy(settings))
     log.info(
-        "alert check: %d opened, %d closed, %d open",
+        "alert check: %d opened, %d closed, %d missed since the last run, %d open",
         result.opened,
         result.closed,
+        result.missed,
         result.open_now,
     )
     return result
