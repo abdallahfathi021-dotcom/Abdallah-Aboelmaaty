@@ -189,9 +189,10 @@ class StageEvent(Base):
     event_type: Mapped[EventType] = mapped_column(_enum(EventType, "event_type"))
     # When it happened in the port, as reported by the department.
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    # When it was written to this system.
+    # When it was written to this system. Indexed so the alert check can find
+    # events recorded since its previous run.
     recorded_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        DateTime(timezone=True), server_default=func.now(), index=True
     )
     outcome: Mapped[str | None] = mapped_column(String(100))
     notes: Mapped[str | None] = mapped_column(Text)
@@ -259,6 +260,28 @@ class Alert(Base):
     container: Mapped[Container] = relationship()
     stage: Mapped[Stage] = relationship()
     department: Mapped[Department] = relationship()
+
+
+class AlertCheck(Base):
+    """One run of the periodic alert check.
+
+    The next run reads the latest row to know which stage exits are new to
+    it: a delay that started and ended between two runs is then stored as an
+    alert that is already closed.
+    """
+
+    __tablename__ = "alert_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # The moment the run checked the event log at (``now`` of the run).
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When the run happened by the database clock, to compare with
+    # ``StageEvent.recorded_at`` for events recorded late.
+    ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    opened: Mapped[int] = mapped_column(Integer)
+    closed: Mapped[int] = mapped_column(Integer)
+    # Alerts stored already closed because no run saw them open.
+    missed: Mapped[int] = mapped_column(Integer)
 
 
 class Hold(Base):
