@@ -32,7 +32,8 @@ backend/
     boards.py           department dashboards: open visits and daily counts
     holds.py            holds on release (X-ray suspicion): opening and closing
     alerts.py           when a delay alert is due, opened and closed
-    alert_job.py        periodic alert check (python -m app.alert_job)
+    alert_job.py        periodic alert check (python -m app.alert_job), logged
+                        in alert_checks
     kpis.py             release-time KPIs: median and 90th percentile
     container_number.py ISO 6346 container number validation
     auth.py             password hashing and login tokens
@@ -255,6 +256,8 @@ python -m app.alert_job --loop   # every ALERT_CHECK_INTERVAL_SECONDS (default 3
 ```
 
 The check is derived entirely from the event log, so running it again changes nothing, and a run that was missed catches up on the next one. Raising or removing a target closes the alerts that are no longer due.
+
+A delay can also start and end between two runs: for example a container crosses the inspection target and leaves inspection within the same five minutes, or within the day when the check runs from a daily cron. The next run still stores it, as an alert that is already closed, with the same opening time (the deadline) and closing time (the exit, or gate-out for storage) it would have had. So `GET /alerts?status=closed` lists every visit that went over its target, however often the check runs. To find them, each run is logged in the `alert_checks` table, and the next run looks at the stage exits that happened, or were recorded, since then. The very first run has nothing to compare with and does not go back over older history, and a new or changed target applies only to exits from then on. An alert stored this way has a `created_at` later than its `closed_at`, which is how delivery (issue #13) can tell it was never live.
 
 `FREE_STORAGE_DAYS` defaults to 3, the average grace period cited in the study. Check it against the terminal's current tariff, or set it to 0 to turn the storage alert off.
 

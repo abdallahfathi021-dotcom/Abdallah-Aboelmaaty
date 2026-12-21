@@ -1,11 +1,11 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.alert_job import run_check, storage_policy
 from app.alerts import StoragePolicy
 from app.config import Settings
-from app.models import Alert, AlertKind
+from app.models import Alert, AlertCheck, AlertKind
 from tests.helpers import create_container, create_shipment, record, set_lane
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
@@ -103,3 +103,123 @@ def test_storage_policy_from_settings():
     assert storage_policy(Settings(free_storage_days=5, storage_warning_days=2)) == (
         StoragePolicy(5, 2)
     )
+
+
+# --- delays that started and ended between two checks (issue #12) ----------
+
+
+def age_recordings(session) -> None:
+    """Make every event so far look recorded long before the checks ran."""
+    session.execute(text("UPDATE stage_events SET recorded_at = recorded_at - interval '1 day'"))
+
+
+def test_visit_over_target_between_two_checks_is_stored_closed(client, session):
+    number = red_container(client)
+    client.patch("/stages/physical_inspection", json={"target_hours": 4})
+    run_check(session, T0, None)
+
+    record(client, number, "physical_inspection", "enter", T0 + H)
+    record(client, number, "physical_inspection", "exit", T0 + 7 * H)
+    result = run_check(session, T0 + 8 * H, None)
+    assert (result.opened, result.closed, result.missed) == (0, 0, 1)
+
+    (alert,) = alerts(session)
+    assert alert.kind is AlertKind.STAGE_OVER_TARGET
+    assert alert.department.code == "customs_inspection"
+    assert (alert.visit_entered_at, alert.opened_at) == (T0 + H, T0 + 5 * H)
+    assert (alert.closed_at, alert.close_reason) == (T0 + 7 * H, "left_stage")
+    assert alert.target_hours == 4
+
+    # It is in the closed alert history, like one a check saw open.
+    listed = client.get("/alerts", params={"status": "closed"}).json()
+    assert [(a["container_number"], a["stage_code"]) for a in listed] == [
+        (number, "physical_inspection")
+    ]
+
+    # Running again stores nothing more.
+    assert run_check(session, T0 + 9 * H, None).missed == 0
+    assert len(alerts(session)) == 1
+
+
+def test_inspection_and_xray_missed_between_checks_each_get_an_alert(client, session):
+    number = red_container(client)
+    client.patch("/stages/physical_inspection", json={"target_hours": 4})
+    client.patch("/stages/xray_scan", json={"target_hours": 1})
+    run_check(session, T0, None)
+
+    record(client, number, "physical_inspection", "enter", T0 + H)
+    record(client, number, "physical_inspection", "exit", T0 + 2 * H)
+    record(client, number, "xray_scan", "enter", T0 + 3 * H)
+    record(client, number, "xray_scan", "exit", T0 + 6 * H)
+    assert run_check(session, T0 + 7 * H, None).missed == 1
+
+    (alert,) = alerts(session)
+    assert alert.stage.code == "xray_scan"
+    assert alert.department.code == "customs_xray"
+    assert alert.closed_at == T0 + 6 * H
+
+
+def test_container_that_gated_out_between_checks_still_gets_its_alerts(client, session):
+    number = create_container(client)["number"]
+    client.patch("/stages/valuation", json={"target_hours": 2})
+    policy = StoragePolicy(free_days=3, warning_days=1)
+    run_check(session, T0, policy)
+
+    record(client, number, "discharge_and_yard", "enter", T0 + H)
+    record(client, number, "discharge_and_yard", "exit", T0 + 2 * H)
+    record(client, number, "valuation", "enter", T0 + 3 * H)
+    record(client, number, "valuation", "exit", T0 + 8 * H)
+    record(client, number, "gate_out", "enter", T0 + 2 * D + 6 * H)
+    record(client, number, "gate_out", "exit", T0 + 2 * D + 7 * H)
+    assert run_check(session, T0 + 3 * D, policy).missed == 2
+
+    over, storage = sorted(alerts(session), key=lambda a: a.opened_at)
+    assert (over.stage.code, over.closed_at) == ("valuation", T0 + 8 * H)
+    assert storage.kind is AlertKind.FREE_STORAGE_ENDING
+    assert storage.opened_at == T0 + 2 * D + H
+    assert (storage.closed_at, storage.close_reason) == (T0 + 2 * D + 7 * H, "gated_out")
+
+
+def test_the_first_check_does_not_back_fill_history(client, session):
+    number = red_container(client)
+    record(client, number, "physical_inspection", "enter", T0)
+    record(client, number, "physical_inspection", "exit", T0 + 9 * H)
+    age_recordings(session)
+    client.patch("/stages/physical_inspection", json={"target_hours": 4})
+
+    assert run_check(session, T0 + 10 * H, None).missed == 0
+    # Nor does a later one: that exit is older than the first check, both by
+    # when it happened and by when it was recorded.
+    assert run_check(session, T0 + 11 * H, None).missed == 0
+    assert alerts(session) == []
+
+
+def test_exit_recorded_late_is_caught_by_the_next_check(client, session):
+    number = red_container(client)
+    client.patch("/stages/physical_inspection", json={"target_hours": 4})
+    run_check(session, T0 + 10 * H, None)
+    # The previous run happened a day ago; the events below are recorded now,
+    # although they happened before that run's moment.
+    session.execute(text("UPDATE alert_checks SET ran_at = ran_at - interval '1 day'"))
+
+    record(client, number, "physical_inspection", "enter", T0)
+    record(client, number, "physical_inspection", "exit", T0 + 6 * H)
+    assert run_check(session, T0 + 11 * H, None).missed == 1
+    (alert,) = alerts(session)
+    assert alert.closed_at == T0 + 6 * H
+
+
+def test_each_check_is_logged(client, session):
+    number = red_container(client)
+    client.patch("/stages/physical_inspection", json={"target_hours": 4})
+    record(client, number, "physical_inspection", "enter", T0)
+    run_check(session, T0 + 5 * H, None)
+    record(client, number, "physical_inspection", "exit", T0 + 6 * H)
+    run_check(session, T0 + 7 * H, None)
+
+    session.expire_all()
+    runs = list(session.scalars(select(AlertCheck).order_by(AlertCheck.id)))
+    assert [(r.checked_at, r.opened, r.closed, r.missed) for r in runs] == [
+        (T0 + 5 * H, 1, 0, 0),
+        (T0 + 7 * H, 0, 1, 0),
+    ]
