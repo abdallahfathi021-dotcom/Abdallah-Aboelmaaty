@@ -20,6 +20,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -72,6 +73,31 @@ class AlertKind(enum.StrEnum):
     FREE_STORAGE_ENDING = "free_storage_ending"
 
 
+class ContactRole(enum.StrEnum):
+    """Who acts for a shipment outside the port's own departments."""
+
+    BROKER = "broker"  # المخلص الجمركي
+    IMPORTER = "importer"  # المستورد
+
+
+class AlertAudience(enum.StrEnum):
+    """Who an alert email goes to, as a role; the address is looked up when sending."""
+
+    DEPARTMENT = "department"
+    SUPERVISOR = "supervisor"
+    BROKER = "broker"
+    IMPORTER = "importer"
+
+
+class DeliveryStatus(enum.StrEnum):
+    PENDING = "pending"  # waiting to be sent, or to be tried again
+    SENDING = "sending"  # handed to the mail server; stays so if the job dies here
+    SENT = "sent"
+    FAILED = "failed"  # the mail server refused it for good
+    UNKNOWN = "unknown"  # the connection broke mid-send, so it may have arrived
+    SKIPPED = "skipped"  # the alert closed, or the address was removed, first
+
+
 def _enum(enum_cls: type[enum.Enum], name: str) -> Enum:
     # Store the lowercase values, not the Python member names.
     return Enum(enum_cls, name=name, values_callable=lambda e: [m.value for m in e])
@@ -86,6 +112,11 @@ class Department(Base):
     code: Mapped[str] = mapped_column(String(50), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     name_ar: Mapped[str] = mapped_column(String(200))
+
+    # Where delay alerts are emailed: the department's shared mailbox and its
+    # supervisor. Admins only, never part of the public department list.
+    alert_email: Mapped[str | None] = mapped_column(String(254))
+    supervisor_email: Mapped[str | None] = mapped_column(String(254))
 
     stages: Mapped[list["Stage"]] = relationship(back_populates="department")
 
@@ -127,6 +158,27 @@ class Shipment(Base):
 
     containers: Mapped[list["Container"]] = relationship(back_populates="shipment")
     declarations: Mapped[list["Declaration"]] = relationship(back_populates="shipment")
+    contacts: Mapped[list["ShipmentContact"]] = relationship(back_populates="shipment")
+
+
+class ShipmentContact(Base):
+    """The broker or importer to warn when a shipment's free storage is ending.
+
+    Personal data: only what is needed to send that email, shown only to
+    signed-in users, and deleted for good when removed. Synthetic in tests
+    and demo data.
+    """
+
+    __tablename__ = "shipment_contacts"
+    __table_args__ = (UniqueConstraint("shipment_id", "role"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id"))
+    role: Mapped[ContactRole] = mapped_column(_enum(ContactRole, "contact_role"))
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(254))
+
+    shipment: Mapped[Shipment] = relationship(back_populates="contacts")
 
 
 class Declaration(Base):
@@ -260,6 +312,37 @@ class Alert(Base):
     container: Mapped[Container] = relationship()
     stage: Mapped[Stage] = relationship()
     department: Mapped[Department] = relationship()
+
+
+class AlertDelivery(Base):
+    """One alert to be emailed to one audience, at most once.
+
+    Written in the same transaction that opens the alert. Only ``pending``
+    rows are ever sent, and a row leaves that state before the email is handed
+    to the mail server, so a crash can lose an email but never repeat one.
+    The address itself is not copied here.
+    """
+
+    __tablename__ = "alert_deliveries"
+    __table_args__ = (
+        UniqueConstraint("alert_id", "audience"),
+        Index("ix_alert_deliveries_pending", "id", postgresql_where=text("status = 'pending'")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    alert_id: Mapped[int] = mapped_column(ForeignKey("alerts.id"))
+    audience: Mapped[AlertAudience] = mapped_column(_enum(AlertAudience, "alert_audience"))
+    status: Mapped[DeliveryStatus] = mapped_column(
+        _enum(DeliveryStatus, "delivery_status"), default=DeliveryStatus.PENDING
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # Error type and SMTP code only: server texts often repeat the address.
+    last_error: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # When the last attempt began, or when it was skipped.
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    alert: Mapped[Alert] = relationship()
 
 
 class AlertCheck(Base):

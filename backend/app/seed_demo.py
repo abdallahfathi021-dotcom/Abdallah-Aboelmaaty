@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.container_number import check_digit
 from app.db import SessionLocal
 from app.models import (
+    ContactRole,
     Container,
     Declaration,
     EventType,
@@ -28,6 +29,7 @@ from app.models import (
     HoldReason,
     Lane,
     Shipment,
+    ShipmentContact,
     Stage,
     StageEvent,
     XrayEndorsement,
@@ -108,6 +110,15 @@ def seed(
         shipment.declarations.append(
             Declaration(number=f"DEMODECL{serial:08d}", lane=lane, currency="USD")
         )
+        # ".invalid" is reserved and never resolves, so demo data can never
+        # email anyone, even with a real mail server configured.
+        shipment.contacts = [
+            ShipmentContact(role=role, name=f"Demo {role.value} {serial:08d}", email=email)
+            for role, email in (
+                (ContactRole.BROKER, f"broker{serial:08d}@demo.invalid"),
+                (ContactRole.IMPORTER, f"importer{serial:08d}@demo.invalid"),
+            )
+        ]
         session.add(shipment)
 
         for _ in range(min(rng.randint(1, 3), containers - created)):

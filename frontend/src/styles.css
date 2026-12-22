@@ -358,3 +358,20 @@ tr.over-target {
   display: grid;
   gap: 0.5rem;
 }
+
+.alerts {
+  margin-block-end: 1.5rem;
+}
+
+.alerts ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.alerts li {
+  border-inline-start: 3px solid var(--warn-fg);
+  padding-inline-start: 0.6rem;
+}

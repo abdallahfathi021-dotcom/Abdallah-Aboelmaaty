@@ -1,4 +1,13 @@
-import type { Container, Department, DepartmentBoard, Lane, Stage, Timeline } from "./types";
+import type {
+  Alert,
+  AlertSummary,
+  Container,
+  Department,
+  DepartmentBoard,
+  Lane,
+  Stage,
+  Timeline,
+} from "./types";
 
 // Requests go to /api, which the Vite dev and preview servers forward to the
 // backend (see vite.config.ts). VITE_API_BASE overrides it for other setups.
@@ -48,6 +57,27 @@ export function getContainer(number: string, signal?: AbortSignal): Promise<Cont
 
 export function getTimeline(number: string, signal?: AbortSignal): Promise<Timeline> {
   return getJson(`/containers/${encodeURIComponent(number)}/timeline`, signal);
+}
+
+export const ALERTS_SHOWN = 20;
+
+export interface DepartmentAlerts {
+  summary: AlertSummary;
+  // The oldest open alerts, at most ALERTS_SHOWN.
+  alerts: Alert[];
+}
+
+/** Open alerts of a department. Needs a login: 401 or 403 for anyone else. */
+export async function getDepartmentAlerts(
+  code: string,
+  signal?: AbortSignal,
+): Promise<DepartmentAlerts> {
+  const department = encodeURIComponent(code);
+  const [summary, alerts] = await Promise.all([
+    getJson<AlertSummary>(`/alerts/summary?department=${department}`, signal),
+    getJson<Alert[]>(`/alerts?department=${department}&limit=${ALERTS_SHOWN}`, signal),
+  ]);
+  return { summary, alerts };
 }
 
 export interface BoardFilters {

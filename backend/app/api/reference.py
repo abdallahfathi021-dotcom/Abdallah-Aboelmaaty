@@ -3,9 +3,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import AdminUser, SessionDep
-from app.audit import record_change
+from app.audit import diff, record_change
 from app.models import Department, Stage
-from app.schemas import DepartmentOut, StageOut, StageTargetUpdate
+from app.schemas import (
+    DepartmentContactsOut,
+    DepartmentContactsUpdate,
+    DepartmentOut,
+    StageOut,
+    StageTargetUpdate,
+)
 
 router = APIRouter(tags=["reference"])
 
@@ -13,6 +19,45 @@ router = APIRouter(tags=["reference"])
 @router.get("/departments", response_model=list[DepartmentOut])
 def list_departments(session: SessionDep) -> list[Department]:
     return list(session.scalars(select(Department).order_by(Department.id)))
+
+
+def _department_or_404(session: SessionDep, code: str) -> Department:
+    department = session.scalar(select(Department).where(Department.code == code))
+    if department is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "department not found")
+    return department
+
+
+@router.get("/departments/{code}/contacts", response_model=DepartmentContactsOut)
+def get_department_contacts(code: str, session: SessionDep, user: AdminUser) -> Department:
+    """Where this department's delay alerts are emailed. Admins only."""
+    return _department_or_404(session, code)
+
+
+@router.patch("/departments/{code}/contacts", response_model=DepartmentContactsOut)
+def update_department_contacts(
+    code: str, body: DepartmentContactsUpdate, session: SessionDep, user: AdminUser
+) -> Department:
+    """Set or clear the department's alert mailbox and its supervisor's address.
+
+    Use a shared mailbox rather than one person's address where there is one.
+    Admins only; every change is written to the audit log.
+    """
+    department = _department_or_404(session, code)
+    new = body.model_dump(include=body.model_fields_set)
+    old = {field: getattr(department, field) for field in new}
+    for field, value in new.items():
+        setattr(department, field, value)
+    record_change(
+        session,
+        actor=user,
+        action="update",
+        entity_type="department",
+        entity_key=department.code,
+        changes=diff(old, new),
+    )
+    session.commit()
+    return department
 
 
 @router.get("/stages", response_model=list[StageOut])

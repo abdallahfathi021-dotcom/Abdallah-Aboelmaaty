@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { ApiError, getDepartmentBoard } from "../api/client";
+import { ApiError, getDepartmentAlerts, getDepartmentBoard } from "../api/client";
 import { LANES, type Lane } from "../api/types";
 import { useApi } from "../api/useApi";
+import { AlertsPanel } from "../components/AlertsPanel";
 import { LaneBadge } from "../components/LaneBadge";
 import { ErrorMessage, Loading } from "../components/Status";
 import { formatDateTime, formatDay, formatDuration } from "../format";
@@ -27,10 +28,18 @@ export function DepartmentBoardPage() {
     `${code}|${lane ?? ""}|${day ?? ""}`,
   );
 
+  // Loaded on their own: the board is open to everyone, the alerts are not.
+  const [alerts, reloadAlerts] = useApi((signal) => getDepartmentAlerts(code, signal), code);
+
+  const refresh = useCallback(() => {
+    reload();
+    reloadAlerts();
+  }, [reload, reloadAlerts]);
+
   useEffect(() => {
-    const timer = window.setInterval(reload, BOARD_REFRESH_MS);
+    const timer = window.setInterval(refresh, BOARD_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [reload]);
+  }, [refresh]);
 
   function setFilter(key: "lane" | "day", value: string) {
     const next = new URLSearchParams(params);
@@ -65,10 +74,12 @@ export function DepartmentBoardPage() {
       </p>
       <div className="page-head">
         <h1>{t("boardTitle", { department: name(board.department) })}</h1>
-        <button type="button" onClick={reload}>
+        <button type="button" onClick={refresh}>
           {t("refresh")}
         </button>
       </div>
+
+      <AlertsPanel state={alerts} stageNames={stageNames} asOf={board.as_of} />
 
       <form className="filters" onSubmit={(event) => event.preventDefault()}>
         <label>

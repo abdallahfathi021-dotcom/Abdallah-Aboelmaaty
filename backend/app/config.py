@@ -1,6 +1,7 @@
 from functools import lru_cache
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,8 +24,33 @@ class Settings(BaseSettings):
     storage_warning_days: int = Field(default=1, ge=0)
     # How often the alert job runs when started with --loop.
     alert_check_interval_seconds: int = Field(default=300, ge=10)
+    # Mail server for delay alerts. Without a host, alerts are not emailed.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    # "starttls" (port 587), "tls" (port 465), or "none" for a local relay.
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    # Address the alerts are sent from. Required with a host.
+    smtp_from: str | None = None
     # How long a login token stays valid. One working shift by default.
     access_token_hours: int = Field(default=12, ge=1, le=24 * 30)
+
+    @model_validator(mode="after")
+    def _smtp_is_complete(self) -> Self:
+        if not self.smtp_host:
+            return self
+        if not self.smtp_from:
+            raise ValueError("SMTP_FROM is required when SMTP_HOST is set")
+        if bool(self.smtp_username) != bool(self.smtp_password):
+            raise ValueError("set both SMTP_USERNAME and SMTP_PASSWORD, or neither")
+        if self.smtp_username and self.smtp_security == "none":
+            raise ValueError("SMTP_SECURITY=none would send the SMTP password unencrypted")
+        return self
+
+    @property
+    def email_enabled(self) -> bool:
+        return bool(self.smtp_host)
 
 
 @lru_cache

@@ -61,3 +61,32 @@ def test_filter_by_status(client, session):
 def test_unknown_department_is_404_and_bad_status_is_422(client):
     assert client.get("/alerts", params={"department": "nobody"}).status_code == 404
     assert client.get("/alerts", params={"status": "pending"}).status_code == 422
+
+
+def test_summary_counts_open_alerts_only(client, session):
+    inspected, _ = setup_alerts(client, session)
+    assert client.get("/alerts/summary").json() == {
+        "open": 2,
+        "stage_over_target": 1,
+        "free_storage_ending": 1,
+    }
+    terminal = client.get("/alerts/summary", params={"department": "terminal_operator"}).json()
+    assert (terminal["open"], terminal["free_storage_ending"]) == (1, 1)
+
+    record(client, inspected, "physical_inspection", "exit", T0 + 2 * D + 2 * H)
+    run_check(session, T0 + 2 * D + 3 * H, StoragePolicy(free_days=3, warning_days=1))
+    assert client.get("/alerts/summary").json()["stage_over_target"] == 0
+
+
+def test_summary_follows_the_same_access_rules_as_the_list(client, session, as_user, anon_client):
+    setup_alerts(client, session)
+    # The X-ray unit does not see that inspection is late, only its own alerts.
+    xray = as_user("department", "customs_xray")
+    assert xray.get("/alerts/summary").json()["open"] == 0
+    other = {"department": "customs_inspection"}
+    assert xray.get("/alerts/summary", params=other).status_code == 403
+    inspection = as_user("department", "customs_inspection")
+    assert inspection.get("/alerts/summary").json()["open"] == 1
+    assert as_user("supervisor").get("/alerts/summary").json()["open"] == 2
+    assert anon_client.get("/alerts/summary").status_code == 401
+    assert client.get("/alerts/summary", params={"department": "nobody"}).status_code == 404
