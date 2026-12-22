@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 
 from app.dwell import build_timeline
-from app.models import Container, Hold, StageEvent
+from app.models import Container, Hold, ShipmentContact, StageEvent
 from app.seed_demo import seed
 from app.transitions import LoggedEvent, validate_event
 
@@ -64,3 +64,10 @@ def test_demo_data_has_returns_to_inspection_and_suspicion_holds(session):
         assert hold.raised_by_event.outcome == "suspicion"
         if hold.closed_at is not None:
             assert hold.movement_officer and hold.committee_members
+
+
+def test_demo_contacts_can_never_receive_email(session):
+    seed(session, 10, random.Random(5), datetime.now(UTC))
+    emails = list(session.scalars(select(ShipmentContact.email)))
+    assert emails
+    assert all(email.endswith("@demo.invalid") for email in emails)
