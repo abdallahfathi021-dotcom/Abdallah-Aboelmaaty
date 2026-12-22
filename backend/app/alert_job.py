@@ -6,6 +6,9 @@ that started and ended since the previous run is stored already closed, so
 alert history does not depend on how often the check runs. Running it twice
 in a row changes nothing the second time.
 
+With a mail server configured, each newly opened alert is then emailed to the
+owning department (see ``app.notify``).
+
     python -m app.alert_job          # one check, then exit (for cron)
     python -m app.alert_job --loop   # check every ALERT_CHECK_INTERVAL_SECONDS
 """
@@ -16,6 +19,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
@@ -32,7 +36,9 @@ from app.alerts import (
 )
 from app.config import Settings, get_settings
 from app.db import SessionLocal
+from app.mailer import Mailer
 from app.models import Alert, AlertCheck, EventType, Stage, StageEvent
+from app.notify import deliver_pending, queue_deliveries
 from app.transitions import FINAL_STAGE, LoggedEvent
 
 log = logging.getLogger(__name__)
@@ -63,8 +69,14 @@ def storage_policy(settings: Settings) -> StoragePolicy | None:
     return StoragePolicy(settings.free_storage_days, settings.storage_warning_days)
 
 
-def run_check(session: Session, now: datetime, storage: StoragePolicy | None) -> CheckResult:
-    """Bring the alerts table in line with the event log at ``now``, and commit."""
+def run_check(
+    session: Session, now: datetime, storage: StoragePolicy | None, *, email: bool = False
+) -> CheckResult:
+    """Bring the alerts table in line with the event log at ``now``, and commit.
+
+    With ``email``, the alerts opened by this run are queued for delivery in
+    the same transaction. Missed alerts never are: they are already over.
+    """
     session.execute(select(func.pg_advisory_xact_lock(_LOCK_KEY)))
 
     stages = {s.code: s for s in session.scalars(select(Stage))}
@@ -111,9 +123,10 @@ def run_check(session: Session, now: datetime, storage: StoragePolicy | None) ->
     # Closing first frees the (kind, container, stage) slot for a new visit.
     session.flush()
 
+    opened = []
     for item in to_open:
         stage = stages[item.key.stage_code]
-        session.add(
+        opened.append(
             Alert(
                 kind=item.key.kind,
                 container_id=item.key.container_id,
@@ -125,7 +138,10 @@ def run_check(session: Session, now: datetime, storage: StoragePolicy | None) ->
                 target_hours=item.target_hours,
             )
         )
+    session.add_all(opened)
     session.flush()
+    if email:
+        queue_deliveries(session, opened)
 
     missed = _store_missed(session, now, stages, targets, storage)
     session.add(
@@ -212,7 +228,8 @@ def _store_missed(
 
 def check_once(settings: Settings) -> CheckResult:
     with SessionLocal() as session:
-        result = run_check(session, datetime.now(UTC), storage_policy(settings))
+        now = datetime.now(UTC)
+        result = run_check(session, now, storage_policy(settings), email=settings.email_enabled)
     log.info(
         "alert check: %d opened, %d closed, %d missed since the last run, %d open",
         result.opened,
@@ -220,6 +237,21 @@ def check_once(settings: Settings) -> CheckResult:
         result.missed,
         result.open_now,
     )
+    if settings.email_enabled:
+        # Separate from the check: a mail server that is down never stops
+        # alerts from being opened and closed.
+        with SessionLocal() as session:
+            sent = deliver_pending(
+                session, now, lambda: Mailer(settings), ZoneInfo(settings.port_timezone)
+            )
+        log.info(
+            "alert email: %d alerts sent in %d emails, %d to try again, %d failed, %d skipped",
+            sent.sent,
+            sent.emails,
+            sent.retry,
+            sent.failed,
+            sent.skipped,
+        )
     return result
 
 
