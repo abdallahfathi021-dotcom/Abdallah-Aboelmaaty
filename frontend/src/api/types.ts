@@ -113,6 +113,28 @@ export interface BoardContainer {
   open_hold?: boolean;
 }
 
+export interface Alert {
+  id: number;
+  kind: "stage_over_target" | "free_storage_ending";
+  status: "open" | "closed";
+  container_number: string;
+  stage_code: string;
+  department_code: string;
+  visit_entered_at: string;
+  // The target deadline, or the end of free storage.
+  due_at: string;
+  opened_at: string;
+  closed_at: string | null;
+  close_reason: string | null;
+  target_hours: number | null;
+}
+
+export interface AlertSummary {
+  open: number;
+  stage_over_target: number;
+  free_storage_ending: number;
+}
+
 export interface DepartmentBoard {
   department: Department;
   as_of: string;

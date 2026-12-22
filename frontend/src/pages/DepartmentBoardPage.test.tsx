@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { DepartmentBoard } from "../api/types";
+import type { Alert, DepartmentBoard } from "../api/types";
 import { CONTAINER } from "../test/fixtures";
 import { mockApi, renderAt } from "../test/render";
 import { DepartmentBoardPage } from "./DepartmentBoardPage";
@@ -50,9 +50,20 @@ const BOARD: DepartmentBoard = {
   ],
 };
 
+/** The two alert requests a board makes. */
+function alertRequests(code: string, summary: unknown, list: unknown, status = 200) {
+  return {
+    [`/alerts/summary?department=${code}`]: { status, body: summary },
+    [`/alerts?department=${code}&limit=20`]: { status, body: list },
+  };
+}
+
+const REFUSED = { detail: "not signed in, or the login has expired" };
+const NOT_SIGNED_IN = alertRequests("customs_xray", REFUSED, REFUSED, 401);
+
 describe("DepartmentBoardPage", () => {
   it("shows stage counts and the containers waiting, longest first", async () => {
-    mockApi({ "/departments/customs_xray/containers": { body: BOARD } });
+    mockApi({ "/departments/customs_xray/containers": { body: BOARD }, ...NOT_SIGNED_IN });
     renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
 
     expect(await screen.findByRole("heading", { name: "Customs: X-ray scanning" })).toBeVisible();
@@ -76,6 +87,7 @@ describe("DepartmentBoardPage", () => {
     const fetchMock = mockApi({
       "/departments/customs_xray/containers": { body: BOARD },
       "/departments/customs_xray/containers?lane=red": { body: BOARD },
+      ...NOT_SIGNED_IN,
     });
     renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
 
@@ -91,6 +103,7 @@ describe("DepartmentBoardPage", () => {
       "/departments/customs_xray/containers": {
         body: { ...BOARD, total_containers: 0, containers: [] },
       },
+      ...NOT_SIGNED_IN,
     });
     renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
     expect(
@@ -112,7 +125,10 @@ describe("DepartmentBoardPage", () => {
         },
       ],
     };
-    mockApi({ "/departments/customs_inspection/containers": { body: inspection } });
+    mockApi({
+      "/departments/customs_inspection/containers": { body: inspection },
+      ...alertRequests("customs_inspection", REFUSED, REFUSED, 401),
+    });
     renderAt("/departments/customs_inspection", "/departments/:code", <DepartmentBoardPage />);
 
     const rows = within(await screen.findByRole("table")).getAllByRole("row").slice(1);
@@ -120,5 +136,71 @@ describe("DepartmentBoardPage", () => {
     expect(rows[0]).not.toHaveTextContent("On hold");
     expect(rows[1]).toHaveTextContent("Return after X-ray (Suspicion)");
     expect(rows[1]).toHaveTextContent("On hold");
+  });
+
+  const OVER_TARGET: Alert = {
+    id: 1,
+    kind: "stage_over_target",
+    status: "open",
+    container_number: CONTAINER,
+    stage_code: "xray_scan",
+    department_code: "customs_xray",
+    visit_entered_at: "2026-03-01T12:00:00Z",
+    due_at: "2026-03-01T14:00:00Z",
+    opened_at: "2026-03-01T14:00:00Z",
+    closed_at: null,
+    close_reason: null,
+    target_hours: 2,
+  };
+
+  it("shows the count and list of the department's open alerts", async () => {
+    mockApi({
+      "/departments/customs_xray/containers": { body: BOARD },
+      ...alertRequests(
+        "customs_xray",
+        { open: 25, stage_over_target: 25, free_storage_ending: 0 },
+        [OVER_TARGET],
+      ),
+    });
+    renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
+
+    const panel = await screen.findByRole("region", { name: "Open alerts 25" });
+    const item = within(panel).getByRole("listitem");
+    // 14:00 UTC is 16:00 at the port.
+    expect(item).toHaveTextContent(/X-ray scan: over target since 1 Mar 2026, 16:00/);
+    expect(within(item).getByRole("link", { name: CONTAINER })).toHaveAttribute(
+      "href",
+      `/containers/${CONTAINER}`,
+    );
+    expect(panel).toHaveTextContent("Showing 1 of 25");
+  });
+
+  it("tells free storage that is ending from storage that has ended", async () => {
+    const storage: Alert = { ...OVER_TARGET, kind: "free_storage_ending", target_hours: null };
+    mockApi({
+      "/departments/customs_xray/containers": { body: BOARD },
+      ...alertRequests(
+        "customs_xray",
+        { open: 2, stage_over_target: 0, free_storage_ending: 2 },
+        [
+          { ...storage, id: 2, due_at: "2026-03-01T15:00:00Z" },
+          { ...storage, id: 3, due_at: "2026-03-02T15:00:00Z" },
+        ],
+      ),
+    });
+    renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
+
+    const panel = await screen.findByRole("region", { name: "Open alerts 2" });
+    const items = within(panel).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Free storage ended 1 Mar 2026");
+    expect(items[1]).toHaveTextContent("Free storage ends 2 Mar 2026");
+  });
+
+  it("still shows the board to someone who may not see the alerts", async () => {
+    mockApi({ "/departments/customs_xray/containers": { body: BOARD }, ...NOT_SIGNED_IN });
+    renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
+
+    expect(await screen.findByText(/Open alerts are shown only to this department/)).toBeVisible();
+    expect(screen.getByRole("table")).toBeVisible();
   });
 });
