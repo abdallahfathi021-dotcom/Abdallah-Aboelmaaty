@@ -17,7 +17,7 @@ The 13 stages and the departments that own them come from the study in [`docs/co
 
 ## Status
 
-Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now), delay alerts (over a stage's target time, or close to the end of free storage), the release-time KPI report and a React frontend (container timeline and department views, in Arabic and English) are in place too, and so are logins with department roles: each department records events only for its own stages. Next milestones are tracked as GitHub issues.
+Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now), delay alerts (over a stage's target time, or close to the end of free storage) shown on the department board and emailed to the department that owns the delay, the release-time KPI report and a React frontend (container timeline and department views, in Arabic and English) are in place too, and so are logins with department roles: each department records events only for its own stages. Next milestones are tracked as GitHub issues.
 
 ## Project layout
 
@@ -34,6 +34,8 @@ backend/
     alerts.py           when a delay alert is due, opened and closed
     alert_job.py        periodic alert check (python -m app.alert_job), logged
                         in alert_checks
+    notify.py           emails new alerts, at most once each
+    mailer.py           SMTP connection and failure types
     kpis.py             release-time KPIs: median and 90th percentile
     container_number.py ISO 6346 container number validation
     auth.py             password hashing and login tokens
@@ -96,7 +98,7 @@ Open http://localhost:5173. The dev server forwards `/api/...` to the backend, s
 
 - **Find a container** (`/`): type a container number; it is checked (ISO 6346 check digit) before the API is called.
 - **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 13 stages in the port's order with the time spent in each visit. Physical inspection and X-ray show as "not needed" for lanes other than red.
-- **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute.
+- **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for a user who may see them; until the web app has a login page (issue #23) it shows a note there instead.
 - **Arabic and English**: the button at the top switches language and direction (right to left in Arabic), and the choice is remembered in the browser. Stage and department names come from the API in both languages. Times are shown in the port's time zone (`VITE_PORT_TIMEZONE`, default `Africa/Cairo`), with Latin digits in both languages.
 
 Run `python -m app.seed_demo` first to have synthetic containers to look at.
@@ -129,10 +131,13 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | GET | `/auth/me` | Who is signed in |
 | GET, POST | `/users` | List or create user accounts (admin) |
 | PATCH | `/users/{username}` | Change role, department, name or password, or disable (admin) |
-| GET | `/audit-log` | Changes to stage targets and user accounts (admin) |
+| GET | `/audit-log` | Changes to stage targets, alert addresses and user accounts (admin) |
 | GET | `/departments`, `/stages` | Reference data: departments and the 13 stages in order |
 | PATCH | `/stages/{code}` | Set or clear the stage's target hours at this port (admin) |
 | POST, GET | `/shipments`, `/shipments/{id}` | Register a shipment (bill of lading, ACID, vessel) |
+| GET, PATCH | `/departments/{code}/contacts` | Where the department's alerts are emailed (admin) |
+| GET | `/shipments/{id}/contacts` | The shipment's broker and importer (needs a login) |
+| PUT, DELETE | `/shipments/{id}/contacts/{role}` | Set or delete the `broker` or `importer` |
 | POST, GET | `/shipments/{id}/declarations` | Lodge a customs declaration |
 | PATCH | `/declarations/{id}/lane` | Record the risk lane: green, blue, yellow or red |
 | POST, GET | `/containers`, `/containers/{number}` | Register a container (ISO 6346 number) |
@@ -142,6 +147,7 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | POST | `/holds/{id}/close` | Lift a hold with the movement officer's and committee's signatures |
 | GET | `/departments/{code}/containers` | Department dashboard: containers in its stages now, oldest first, and counts per stage |
 | GET | `/alerts` | Delay alerts, filtered by department, status and kind |
+| GET | `/alerts/summary` | How many alerts are open now, in total and per kind |
 | GET | `/kpis/release-times`, `/kpis/release-times.csv` | Release-time KPIs for a date range, by stage, department and lane |
 
 Example: an X-ray unit user signs in and records that a container entered X-ray scanning.
@@ -207,7 +213,7 @@ curl -X POST localhost:8000/users -H "Authorization: Bearer $TOKEN" \
 
 Accounts are disabled (`PATCH /users/{username}` with `{"is_active": false}`), never deleted, so events keep their author. Changing a user's role, department or password, or disabling them, signs them out everywhere. Passwords are hashed with scrypt and tokens are stored only as hashes.
 
-`GET /audit-log` (admin) lists every change to stage targets and user accounts: who, when, and the old and new value of each field. Passwords are never logged, only that one was changed.
+`GET /audit-log` (admin) lists every change to stage targets, alert addresses and user accounts: who, when, and the old and new value of each field. Passwords are never logged, only that one was changed.
 
 ### Department dashboard
 
@@ -257,15 +263,41 @@ python -m app.alert_job --loop   # every ALERT_CHECK_INTERVAL_SECONDS (default 3
 
 The check is derived entirely from the event log, so running it again changes nothing, and a run that was missed catches up on the next one. Raising or removing a target closes the alerts that are no longer due.
 
-A delay can also start and end between two runs: for example a container crosses the inspection target and leaves inspection within the same five minutes, or within the day when the check runs from a daily cron. The next run still stores it, as an alert that is already closed, with the same opening time (the deadline) and closing time (the exit, or gate-out for storage) it would have had. So `GET /alerts?status=closed` lists every visit that went over its target, however often the check runs. To find them, each run is logged in the `alert_checks` table, and the next run looks at the stage exits that happened, or were recorded, since then. The very first run has nothing to compare with and does not go back over older history, and a new or changed target applies only to exits from then on. An alert stored this way has a `created_at` later than its `closed_at`, which is how delivery (issue #13) can tell it was never live.
+A delay can also start and end between two runs: for example a container crosses the inspection target and leaves inspection within the same five minutes, or within the day when the check runs from a daily cron. The next run still stores it, as an alert that is already closed, with the same opening time (the deadline) and closing time (the exit, or gate-out for storage) it would have had. So `GET /alerts?status=closed` lists every visit that went over its target, however often the check runs. To find them, each run is logged in the `alert_checks` table, and the next run looks at the stage exits that happened, or were recorded, since then. The very first run has nothing to compare with and does not go back over older history, and a new or changed target applies only to exits from then on. An alert stored this way has a `created_at` later than its `closed_at`, and is never emailed, because it was never live.
 
 `FREE_STORAGE_DAYS` defaults to 3, the average grace period cited in the study. Check it against the terminal's current tariff, or set it to 0 to turn the storage alert off.
 
-`GET /alerts` lists open alerts oldest first. It needs a login: supervisors and admins see all alerts, a department user only their own department's. Filter with `department` (code), `status` (`open`, `closed` or `all`) and `kind`. Alerts are only stored and listed for now; email or in-app delivery comes later.
+`GET /alerts` lists open alerts oldest first. It needs a login: supervisors and admins see all alerts, a department user only their own department's. Filter with `department` (code), `status` (`open`, `closed` or `all`) and `kind`. `GET /alerts/summary` gives the number of open alerts under the same rules.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" 'localhost:8000/alerts?department=customs_xray'
 ```
+
+### Alert emails
+
+With a mail server configured, the alert check emails each alert when it opens:
+
+| Alert | Emailed to |
+| --- | --- |
+| `stage_over_target` | the department that owns the stage, and its supervisor |
+| `free_storage_ending` | the terminal operator and its supervisor, and the shipment's broker and importer |
+
+A slow physical inspection therefore goes to the inspection unit and a slow X-ray scan to the X-ray unit. Set the mail server in `.env` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`), then the addresses:
+
+```bash
+curl -X PATCH localhost:8000/departments/customs_xray/contacts \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"alert_email": "xray@example.com", "supervisor_email": "xray-lead@example.com"}'
+
+curl -X PUT localhost:8000/shipments/1/contacts/broker \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "Test Broker", "email": "broker@example.com"}'
+```
+
+- All new alerts of one check for the same address go in one email, in Arabic and English, with times at the port. Nobody sees the other recipients.
+- Each alert is emailed **at most once** to each recipient. Deliveries are queued in `alert_deliveries` in the same transaction that opens the alert, and marked before the email is handed to the mail server. If the server is down or answers "try again later", the next check tries again for as long as the alert is open. If the connection breaks in the middle of sending, the email may have arrived, so it is marked `unknown` and not repeated; a row left in `sending` means the job was stopped at that point.
+- There is no backlog: alerts that were already open when email was switched on, or when an address was filled in, are not sent.
+- Contacts are personal data. Department addresses are visible to admins only, and shipment contacts to signed-in users. Deliveries record the role an email went to, not the address, and logs hold no addresses. Deleting a shipment contact removes it for good. The audit log does keep earlier department addresses, so prefer shared mailboxes to personal ones.
 
 ### Release-time KPIs
 
@@ -296,4 +328,4 @@ curl -OJ -H "Authorization: Bearer $TOKEN" \
 
 ## Data
 
-All data in this repository, including the tests and the demo loader, is synthetic, and so are the test users and passwords. Container owner codes such as `ZZZU` are made up, and no real shipments, people or customs records are used.
+All data in this repository, including the tests and the demo loader, is synthetic, and so are the test users and passwords. Email addresses use domains reserved for examples, and the demo loader's (`demo.invalid`) can never receive mail. Container owner codes such as `ZZZU` are made up, and no real shipments, people or customs records are used.
