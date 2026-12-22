@@ -2,16 +2,44 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app import container_number
-from app.models import AlertKind, EventType, HoldReason, Lane, UserRole, XrayEndorsement
+from app.models import (
+    AlertKind,
+    ContactRole,
+    EventType,
+    HoldReason,
+    Lane,
+    UserRole,
+    XrayEndorsement,
+)
 
 
 class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+
+# One plain ASCII address: no display name, no spaces and no line breaks, so it
+# is safe to use as a mail header.
+EmailAddress = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        max_length=254,
+        pattern=r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$",
+    ),
+]
 
 
 class DepartmentOut(ORMModel):
@@ -19,6 +47,19 @@ class DepartmentOut(ORMModel):
     code: str
     name: str
     name_ar: str
+
+
+class DepartmentContactsOut(ORMModel):
+    code: str
+    alert_email: str | None
+    supervisor_email: str | None
+
+
+class DepartmentContactsUpdate(BaseModel):
+    """Only the fields that are sent are changed. ``null`` removes an address."""
+
+    alert_email: EmailAddress | None = None
+    supervisor_email: EmailAddress | None = None
 
 
 class StageOut(ORMModel):
@@ -57,6 +98,17 @@ class ShipmentOut(ORMModel):
     vessel_name: str | None
     expected_arrival_at: datetime | None
     actual_arrival_at: datetime | None
+
+
+class ShipmentContactIn(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    email: EmailAddress
+
+
+class ShipmentContactOut(ORMModel):
+    role: ContactRole
+    name: str
+    email: str
 
 
 class DeclarationCreate(BaseModel):

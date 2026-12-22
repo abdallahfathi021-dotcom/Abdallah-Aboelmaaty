@@ -20,6 +20,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -72,6 +73,13 @@ class AlertKind(enum.StrEnum):
     FREE_STORAGE_ENDING = "free_storage_ending"
 
 
+class ContactRole(enum.StrEnum):
+    """Who acts for a shipment outside the port's own departments."""
+
+    BROKER = "broker"  # المخلص الجمركي
+    IMPORTER = "importer"  # المستورد
+
+
 def _enum(enum_cls: type[enum.Enum], name: str) -> Enum:
     # Store the lowercase values, not the Python member names.
     return Enum(enum_cls, name=name, values_callable=lambda e: [m.value for m in e])
@@ -86,6 +94,11 @@ class Department(Base):
     code: Mapped[str] = mapped_column(String(50), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     name_ar: Mapped[str] = mapped_column(String(200))
+
+    # Where delay alerts are emailed: the department's shared mailbox and its
+    # supervisor. Admins only, never part of the public department list.
+    alert_email: Mapped[str | None] = mapped_column(String(254))
+    supervisor_email: Mapped[str | None] = mapped_column(String(254))
 
     stages: Mapped[list["Stage"]] = relationship(back_populates="department")
 
@@ -127,6 +140,27 @@ class Shipment(Base):
 
     containers: Mapped[list["Container"]] = relationship(back_populates="shipment")
     declarations: Mapped[list["Declaration"]] = relationship(back_populates="shipment")
+    contacts: Mapped[list["ShipmentContact"]] = relationship(back_populates="shipment")
+
+
+class ShipmentContact(Base):
+    """The broker or importer to warn when a shipment's free storage is ending.
+
+    Personal data: only what is needed to send that email, shown only to
+    signed-in users, and deleted for good when removed. Synthetic in tests
+    and demo data.
+    """
+
+    __tablename__ = "shipment_contacts"
+    __table_args__ = (UniqueConstraint("shipment_id", "role"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id"))
+    role: Mapped[ContactRole] = mapped_column(_enum(ContactRole, "contact_role"))
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(254))
+
+    shipment: Mapped[Shipment] = relationship(back_populates="contacts")
 
 
 class Declaration(Base):

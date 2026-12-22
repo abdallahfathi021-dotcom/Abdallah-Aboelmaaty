@@ -1,4 +1,4 @@
-"""Audit log of changes to reference data (stage targets, user accounts)."""
+"""Audit log of changes to reference data (stage targets, alert addresses, user accounts)."""
 
 from typing import Any
 
