@@ -2,12 +2,12 @@ from enum import StrEnum
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import CurrentUser, SessionDep
-from app.models import Alert, AlertKind, Department, UserRole
-from app.schemas import AlertOut
+from app.models import Alert, AlertKind, Department, User, UserRole
+from app.schemas import AlertOut, AlertSummaryOut
 
 router = APIRouter(tags=["alerts"])
 
@@ -16,6 +16,44 @@ class AlertStatus(StrEnum):
     OPEN = "open"
     CLOSED = "closed"
     ALL = "all"
+
+
+def _visible_department_id(session: SessionDep, user: User, department: str | None) -> int | None:
+    """The department whose alerts to show, or None for all of them.
+
+    A department user only ever gets their own.
+    """
+    if user.role is UserRole.DEPARTMENT:
+        if department is not None and department != user.department_code:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "you can only see your own department's alerts"
+            )
+        return user.department_id
+    if department is None:
+        return None
+    department_id = session.scalar(select(Department.id).where(Department.code == department))
+    if department_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "department not found")
+    return department_id
+
+
+@router.get("/alerts/summary", response_model=AlertSummaryOut)
+def alert_summary(
+    session: SessionDep,
+    user: CurrentUser,
+    department: Annotated[str | None, Query(description="Department code")] = None,
+) -> AlertSummaryOut:
+    """How many alerts are open now, in total and per kind. Same access as ``/alerts``."""
+    query = select(Alert.kind, func.count()).where(Alert.closed_at.is_(None)).group_by(Alert.kind)
+    department_id = _visible_department_id(session, user, department)
+    if department_id is not None:
+        query = query.where(Alert.department_id == department_id)
+    counts = {kind: count for kind, count in session.execute(query)}
+    return AlertSummaryOut(
+        open=sum(counts.values()),
+        stage_over_target=counts.get(AlertKind.STAGE_OVER_TARGET, 0),
+        free_storage_ending=counts.get(AlertKind.FREE_STORAGE_ENDING, 0),
+    )
 
 
 @router.get("/alerts", response_model=list[AlertOut])
@@ -34,19 +72,11 @@ def list_alerts(
     kept as history. Supervisors and admins see every department's alerts;
     a department user sees only their own department's.
     """
-    if user.role is UserRole.DEPARTMENT:
-        if department is not None and department != user.department_code:
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN, "you can only see your own department's alerts"
-            )
-        department = user.department_code
+    department_id = _visible_department_id(session, user, department)
     query = select(Alert).options(
         selectinload(Alert.container), selectinload(Alert.stage), selectinload(Alert.department)
     )
-    if department is not None:
-        department_id = session.scalar(select(Department.id).where(Department.code == department))
-        if department_id is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "department not found")
+    if department_id is not None:
         query = query.where(Alert.department_id == department_id)
     if status_ is AlertStatus.OPEN:
         query = query.where(Alert.closed_at.is_(None))

@@ -334,6 +334,14 @@ class AlertOut(BaseModel):
     target_hours: int | None
 
 
+class AlertSummaryOut(BaseModel):
+    """Open alerts right now."""
+
+    open: int
+    stage_over_target: int
+    free_storage_ending: int
+
+
 class KpiSummaryOut(BaseModel):
     """Median and 90th percentile, in seconds. Both are null when count is 0."""
 
