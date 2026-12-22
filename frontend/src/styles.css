@@ -359,6 +359,10 @@ tr.over-target {
   gap: 0.5rem;
 }
 
+.alerts {
+  margin-block-end: 1.5rem;
+}
+
 .alerts ul {
   list-style: none;
   padding: 0;
