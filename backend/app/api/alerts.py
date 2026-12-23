@@ -99,7 +99,7 @@ def list_alerts(
             opened_at=a.opened_at,
             closed_at=a.closed_at,
             close_reason=a.close_reason,
-            target_hours=a.target_hours,
+            target_minutes=a.target_minutes,
         )
         for a in session.scalars(query)
     ]

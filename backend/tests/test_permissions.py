@@ -73,7 +73,7 @@ def test_recording_needs_a_login(anon_client, red_container):
 def test_writes_need_a_login(anon_client):
     assert anon_client.post("/shipments", json={"bill_of_lading": "TESTBLANON"}).status_code == 401
     assert anon_client.post("/containers", json={"number": "ZZZU0000010"}).status_code == 401
-    assert anon_client.patch("/stages/xray_scan", json={"target_hours": 4}).status_code == 401
+    assert anon_client.patch("/stages/xray_scan", json={"target_minutes": 240}).status_code == 401
 
 
 def test_reading_the_path_stays_open(anon_client, red_container):
@@ -109,15 +109,15 @@ def test_only_risk_management_or_admin_sets_the_lane(client, as_user):
 
 def test_only_admins_set_stage_targets_and_changes_are_audited(client, as_user, session):
     assert (
-        as_user("supervisor").patch("/stages/xray_scan", json={"target_hours": 4}).status_code
+        as_user("supervisor").patch("/stages/xray_scan", json={"target_minutes": 240}).status_code
         == 403
     )
     dept = as_user("department", "customs_xray")
-    assert dept.patch("/stages/xray_scan", json={"target_hours": 4}).status_code == 403
+    assert dept.patch("/stages/xray_scan", json={"target_minutes": 240}).status_code == 403
 
-    assert client.patch("/stages/xray_scan", json={"target_hours": 4}).status_code == 200
-    assert client.patch("/stages/xray_scan", json={"target_hours": 4}).status_code == 200
-    assert client.patch("/stages/xray_scan", json={"target_hours": None}).status_code == 200
+    assert client.patch("/stages/xray_scan", json={"target_minutes": 240}).status_code == 200
+    assert client.patch("/stages/xray_scan", json={"target_minutes": 240}).status_code == 200
+    assert client.patch("/stages/xray_scan", json={"target_minutes": None}).status_code == 200
 
     entries = list(
         session.scalars(
@@ -128,8 +128,8 @@ def test_only_admins_set_stage_targets_and_changes_are_audited(client, as_user, 
     )
     # Setting the same value again is not a change.
     assert [e.changes for e in entries] == [
-        {"target_hours": {"old": None, "new": 4}},
-        {"target_hours": {"old": 4, "new": None}},
+        {"target_minutes": {"old": None, "new": 240}},
+        {"target_minutes": {"old": 240, "new": None}},
     ]
     admin = client.get("/auth/me").json()["username"]
     assert {e.username for e in entries} == {admin}

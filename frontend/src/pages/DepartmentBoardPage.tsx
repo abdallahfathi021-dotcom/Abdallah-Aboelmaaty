@@ -124,9 +124,9 @@ export function DepartmentBoardPage() {
               <div>
                 <dt>{t("target")}</dt>
                 <dd>
-                  {stage.target_hours === null
+                  {stage.target_minutes === null
                     ? t("noTarget")
-                    : t("targetHours", { hours: stage.target_hours })}
+                    : formatDuration(stage.target_minutes * 60, locale)}
                 </dd>
               </div>
             </dl>

@@ -80,16 +80,16 @@ def update_stage_target(
     stage = session.scalar(query)
     if stage is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "stage not found")
-    old = stage.target_hours
-    stage.target_hours = body.target_hours
-    if old != body.target_hours:
+    old = stage.target_minutes
+    stage.target_minutes = body.target_minutes
+    if old != body.target_minutes:
         record_change(
             session,
             actor=user,
             action="update",
             entity_type="stage",
             entity_key=stage.code,
-            changes={"target_hours": {"old": old, "new": body.target_hours}},
+            changes={"target_minutes": {"old": old, "new": body.target_minutes}},
         )
     session.commit()
     return stage

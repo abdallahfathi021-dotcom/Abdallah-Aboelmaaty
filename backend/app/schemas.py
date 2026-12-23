@@ -69,18 +69,18 @@ class StageOut(ORMModel):
     name: str
     name_ar: str
     department: DepartmentOut
-    target_hours: int | None
+    target_minutes: int | None
     red_lane_only: bool
 
 
-# Upper bound only guards against typos (hours entered as minutes and so on).
-MAX_TARGET_HOURS = 24 * 90
+# 90 days. The upper bound only guards against typos.
+MAX_TARGET_MINUTES = 90 * 24 * 60
 
 
 class StageTargetUpdate(BaseModel):
-    """New target time for a stage. ``null`` removes the target."""
+    """New target time for a stage, in minutes. ``null`` removes the target."""
 
-    target_hours: int | None = Field(ge=1, le=MAX_TARGET_HOURS)
+    target_minutes: int | None = Field(ge=1, le=MAX_TARGET_MINUTES)
 
 
 class ShipmentCreate(BaseModel):
@@ -288,7 +288,7 @@ class BoardStageOut(BaseModel):
     stage_code: str
     stage_name: str
     stage_name_ar: str
-    target_hours: int | None
+    target_minutes: int | None
     in_stage_now: int
     entered_on_day: int
     left_on_day: int
@@ -331,7 +331,7 @@ class AlertOut(BaseModel):
     opened_at: datetime
     closed_at: datetime | None
     close_reason: str | None
-    target_hours: int | None
+    target_minutes: int | None
 
 
 class AlertSummaryOut(BaseModel):
@@ -355,7 +355,7 @@ class KpiStageOut(BaseModel):
     stage_name: str
     stage_name_ar: str
     department_code: str
-    target_hours: int | None
+    target_minutes: int | None
     # Finished visits that ended in the period.
     visits: KpiSummaryOut
     # Containers in the stage longer than its target right now.

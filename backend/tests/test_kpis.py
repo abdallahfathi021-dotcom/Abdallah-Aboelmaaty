@@ -196,7 +196,7 @@ def test_over_target_now_lists_open_visits_past_their_target():
         (4, visit("valuation", 0)),  # no target
         (5, visit("xray_scan", 2)),  # 8h, target 4: over
     ]
-    result = over_target_now(histories, {"physical_inspection": 6, "xray_scan": 4}, now)
+    result = over_target_now(histories, {"physical_inspection": 360, "xray_scan": 240}, now)
     assert [(o.container_id, o.stage_code) for o in result] == [
         (1, "physical_inspection"),
         (5, "xray_scan"),

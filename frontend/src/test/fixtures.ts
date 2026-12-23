@@ -17,7 +17,7 @@ const ROWS: Row[] = [
 export const STAGES: Stage[] = ROWS.map(
   ([sequence, code, name, name_ar, deptCode, deptName, deptNameAr, red], index) => {
     const department: Department = { id: index + 1, code: deptCode, name: deptName, name_ar: deptNameAr };
-    return { id: index + 1, code, sequence, name, name_ar, department, target_hours: null, red_lane_only: red };
+    return { id: index + 1, code, sequence, name, name_ar, department, target_minutes: null, red_lane_only: red };
   },
 );
 

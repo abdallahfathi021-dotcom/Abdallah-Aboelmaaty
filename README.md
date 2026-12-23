@@ -133,7 +133,7 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | PATCH | `/users/{username}` | Change role, department, name or password, or disable (admin) |
 | GET | `/audit-log` | Changes to stage targets, alert addresses and user accounts (admin) |
 | GET | `/departments`, `/stages` | Reference data: departments and the 13 stages in order |
-| PATCH | `/stages/{code}` | Set or clear the stage's target hours at this port (admin) |
+| PATCH | `/stages/{code}` | Set or clear the stage's target time, in minutes, at this port (admin) |
 | POST, GET | `/shipments`, `/shipments/{id}` | Register a shipment (bill of lading, ACID, vessel) |
 | GET, PATCH | `/departments/{code}/contacts` | Where the department's alerts are emailed (admin) |
 | GET | `/shipments/{id}/contacts` | The shipment's broker and importer (needs a login) |
@@ -251,7 +251,7 @@ Stage targets start empty, and a stage without a target never raises an alert. S
 
 ```bash
 curl -X PATCH localhost:8000/stages/xray_scan -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"target_hours": 6}'
+  -H 'Content-Type: application/json' -d '{"target_minutes": 360}'
 ```
 
 Run the check from cron or a scheduler, or keep it running:

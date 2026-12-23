@@ -93,9 +93,9 @@ def department_board(
         )
 
     def over_target(stage: Stage, dwell: timedelta) -> bool | None:
-        if stage.target_hours is None:
+        if stage.target_minutes is None:
             return None
-        return dwell > timedelta(hours=stage.target_hours)
+        return dwell > timedelta(minutes=stage.target_minutes)
 
     rows = []
     for item in result.visits:
@@ -130,7 +130,7 @@ def department_board(
                 stage_code=by_id[c.stage_id].code,
                 stage_name=by_id[c.stage_id].name,
                 stage_name_ar=by_id[c.stage_id].name_ar,
-                target_hours=by_id[c.stage_id].target_hours,
+                target_minutes=by_id[c.stage_id].target_minutes,
                 in_stage_now=c.in_stage_now,
                 entered_on_day=c.entered_on_day,
                 left_on_day=c.left_on_day,

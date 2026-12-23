@@ -126,7 +126,9 @@ class Stage(Base):
 
     __tablename__ = "stages"
     __table_args__ = (
-        CheckConstraint("target_hours IS NULL OR target_hours > 0", name="target_hours_positive"),
+        CheckConstraint(
+            "target_minutes IS NULL OR target_minutes > 0", name="target_minutes_positive"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -135,10 +137,10 @@ class Stage(Base):
     name: Mapped[str] = mapped_column(String(200))
     name_ar: Mapped[str] = mapped_column(String(200))
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"))
-    # Target time a container should spend in this stage, set per port with
-    # PATCH /stages/{code}. Empty until there are real measurements; a stage
+    # Target time a container should spend in this stage, in minutes, set per
+    # port with PATCH /stages/{code}. Empty until there are real measurements; a stage
     # without a target never raises an over-target alert.
-    target_hours: Mapped[int | None] = mapped_column(Integer)
+    target_minutes: Mapped[int | None] = mapped_column(Integer)
     # Stages such as physical inspection and X-ray only apply to the red lane.
     red_lane_only: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -306,7 +308,7 @@ class Alert(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     close_reason: Mapped[str | None] = mapped_column(String(30))
     # The stage target in force when the alert opened (over-target alerts only).
-    target_hours: Mapped[int | None] = mapped_column(Integer)
+    target_minutes: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     container: Mapped[Container] = relationship()

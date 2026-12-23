@@ -132,14 +132,16 @@ def test_period_is_in_port_days(client):
 
 
 def test_over_target_now(client, session):
-    session.execute(update(Stage).where(Stage.code == "physical_inspection").values(target_hours=6))
+    session.execute(
+        update(Stage).where(Stage.code == "physical_inspection").values(target_minutes=360)
+    )
     waiting = container(client, "red")
     through(client, waiting, "physical_inspection", 0)  # still in inspection since T0
 
     result = report(client)
     assert result["over_target_now"] == 1
     assert stage(result, "physical_inspection")["over_target_now"] == 1
-    assert stage(result, "physical_inspection")["target_hours"] == 6
+    assert stage(result, "physical_inspection")["target_minutes"] == 360
     assert department(result, "customs_inspection")["over_target_now"] == 1
     assert stage(result, "xray_scan")["over_target_now"] == 0
     assert report(client, lane="green")["over_target_now"] == 0
@@ -176,8 +178,8 @@ def test_csv_export(client):
     by_key = {(r["measure"], r["group"]): r for r in rows}
     total = by_key[("total_release", "all")]
     assert total["count"] == "2"
-    assert total["median_hours"] == "20.00"
-    assert by_key[("stage", "xray_scan")]["median_hours"] == "1.00"
+    assert total["median_hours"] == "20.000"
+    assert by_key[("stage", "xray_scan")]["median_hours"] == "1.000"
     assert by_key[("stage", "valuation")]["median_hours"] == ""
     assert by_key[("lane", "red")]["share"] == "0.5000"
     assert ("department", "customs_inspection") in by_key

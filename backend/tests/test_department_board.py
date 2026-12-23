@@ -132,7 +132,7 @@ def test_day_defaults_to_today_at_the_port(client):
 
 
 def test_over_target_once_the_stage_has_a_target(client, session):
-    session.execute(update(Stage).where(Stage.code == "valuation").values(target_hours=2))
+    session.execute(update(Stage).where(Stage.code == "valuation").values(target_minutes=120))
     late = create_container(client)["number"]
     on_time = create_container(client)["number"]
     now = datetime.now(UTC)
@@ -142,7 +142,7 @@ def test_over_target_once_the_stage_has_a_target(client, session):
     result = client.get("/departments/customs_valuation/containers").json()
     flags = {c["container_number"]: c["over_target"] for c in result["containers"]}
     assert flags == {late: True, on_time: False}
-    assert result["stages"][0]["target_hours"] == 2
+    assert result["stages"][0]["target_minutes"] == 120
 
 
 def test_containers_that_left_the_port_are_not_listed(client):

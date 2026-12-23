@@ -21,7 +21,7 @@ const BOARD: DepartmentBoard = {
       stage_code: "xray_scan",
       stage_name: "X-ray scan",
       stage_name_ar: "الفحص بالأشعة",
-      target_hours: 2,
+      target_minutes: 120,
       in_stage_now: 2,
       entered_on_day: 5,
       left_on_day: 3,
@@ -70,7 +70,7 @@ describe("DepartmentBoardPage", () => {
     const card = screen.getByRole("heading", { name: "X-ray scan" }).closest("article")!;
     expect(card).toHaveTextContent("In stage now2");
     expect(card).toHaveTextContent("Entered on 1 Mar 20265");
-    expect(card).toHaveTextContent("Target2 h");
+    expect(card).toHaveTextContent(/Target2 hrs?/);
 
     const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
     expect(rows[0]).toHaveTextContent(CONTAINER);
@@ -150,7 +150,7 @@ describe("DepartmentBoardPage", () => {
     opened_at: "2026-03-01T14:00:00Z",
     closed_at: null,
     close_reason: null,
-    target_hours: 2,
+    target_minutes: 120,
   };
 
   it("shows the count and list of the department's open alerts", async () => {
@@ -176,7 +176,7 @@ describe("DepartmentBoardPage", () => {
   });
 
   it("tells free storage that is ending from storage that has ended", async () => {
-    const storage: Alert = { ...OVER_TARGET, kind: "free_storage_ending", target_hours: null };
+    const storage: Alert = { ...OVER_TARGET, kind: "free_storage_ending", target_minutes: null };
     mockApi({
       "/departments/customs_xray/containers": { body: BOARD },
       ...alertRequests(

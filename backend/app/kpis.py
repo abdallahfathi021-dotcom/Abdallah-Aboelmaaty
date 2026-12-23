@@ -241,7 +241,7 @@ def build_report(
 
 def over_target_now(
     histories: Iterable[tuple[int, Iterable[LoggedEvent]]],
-    target_hours: dict[str, int],
+    target_minutes: dict[str, int],
     now: datetime,
 ) -> list[OverTarget]:
     """Open stage visits that have been longer than their stage's target, longest first."""
@@ -250,7 +250,7 @@ def over_target_now(
         for container_id, events in histories
         for v in build_visits(events)
         if v.is_open
-        and v.stage_code in target_hours
-        and v.dwell(now) > timedelta(hours=target_hours[v.stage_code])
+        and v.stage_code in target_minutes
+        and v.dwell(now) > timedelta(minutes=target_minutes[v.stage_code])
     ]
     return sorted(result, key=lambda o: (o.entered_at, o.container_id))

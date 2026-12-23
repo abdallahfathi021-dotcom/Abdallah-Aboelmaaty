@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.durations import arabic_duration, english_duration
 from app.mailer import MailError, MailRefused, MailRetry
 from app.models import (
     Alert,
@@ -57,7 +58,7 @@ class AlertLine:
     stage_name_ar: str
     visit_entered_at: datetime
     due_at: datetime
-    target_hours: int | None
+    target_minutes: int | None
 
 
 @dataclass
@@ -155,7 +156,7 @@ def deliver_pending(
             stage_name_ar=alert.stage.name_ar,
             visit_entered_at=alert.visit_entered_at,
             due_at=alert.due_at,
-            target_hours=alert.target_hours,
+            target_minutes=alert.target_minutes,
         )
     result.skipped = len(_move(session, skipped, DeliveryStatus.SKIPPED, updated_at=now))
     session.commit()
@@ -293,7 +294,7 @@ def _arabic(line: AlertLine, now: datetime, tz: ZoneInfo) -> str:
     return (
         f"الحاوية {line.container_number}: في مرحلة «{line.stage_name_ar}» منذ "
         f"{_time(line.visit_entered_at, tz)}، وتجاوزت الحد المستهدف "
-        f"({line.target_hours} ساعة) في {due}."
+        f"({arabic_duration(line.target_minutes or 0)}) في {due}."
     )
 
 
@@ -304,5 +305,6 @@ def _english(line: AlertLine, now: datetime, tz: ZoneInfo) -> str:
         return f"Container {line.container_number}: free storage {verb} at {due}."
     return (
         f'Container {line.container_number}: in stage "{line.stage_name}" since '
-        f"{_time(line.visit_entered_at, tz)}, over the {line.target_hours} h target since {due}."
+        f"{_time(line.visit_entered_at, tz)}, over the "
+        f"{english_duration(line.target_minutes or 0)} target since {due}."
     )

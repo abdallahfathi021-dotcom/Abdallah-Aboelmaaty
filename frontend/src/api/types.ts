@@ -39,7 +39,7 @@ export interface Stage {
   name: string;
   name_ar: string;
   department: Department;
-  target_hours: number | null;
+  target_minutes: number | null;
   red_lane_only: boolean;
 }
 
@@ -93,7 +93,7 @@ export interface BoardStage {
   stage_code: string;
   stage_name: string;
   stage_name_ar: string;
-  target_hours: number | null;
+  target_minutes: number | null;
   in_stage_now: number;
   entered_on_day: number;
   left_on_day: number;
@@ -126,7 +126,7 @@ export interface Alert {
   opened_at: string;
   closed_at: string | null;
   close_reason: string | null;
-  target_hours: number | null;
+  target_minutes: number | null;
 }
 
 export interface AlertSummary {
