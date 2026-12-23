@@ -13,7 +13,7 @@ Every time a container enters or leaves a stage of its path, one **stage event**
 - how long it waited between stages with nobody working on it
 - total elapsed time until gate-out
 
-The 13 stages and the departments that own them come from the study in [`docs/container-path-damietta.md`](docs/container-path-damietta.md). They follow Damietta's order, where physical inspection comes before the X-ray scan. Physical inspection and X-ray apply to red-lane containers only.
+The stages and the departments that own them come from the study in [`docs/container-path-damietta.md`](docs/container-path-damietta.md): its 13 steps, with the X-ray step split into the queue for the scanner and the scan itself, which makes 14 stages. They follow Damietta's order: physical inspection, then the X-ray queue, then the scan. Physical inspection and X-ray apply to red-lane containers only.
 
 ## Status
 
@@ -97,7 +97,7 @@ npm run dev
 Open http://localhost:5173. The dev server forwards `/api/...` to the backend, so the backend needs no CORS setup; point it elsewhere with `API_URL=http://host:port npm run dev`.
 
 - **Find a container** (`/`): type a container number; it is checked (ISO 6346 check digit) before the API is called.
-- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 13 stages in the port's order with the time spent in each visit. Physical inspection and X-ray show as "not needed" for lanes other than red.
+- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 14 stages in the port's order with the time spent in each visit. Physical inspection and X-ray show as "not needed" for lanes other than red.
 - **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for a user who may see them; until the web app has a login page (issue #23) it shows a note there instead.
 - **Arabic and English**: the button at the top switches language and direction (right to left in Arabic), and the choice is remembered in the browser. Stage and department names come from the API in both languages. Times are shown in the port's time zone (`VITE_PORT_TIMEZONE`, default `Africa/Cairo`), with Latin digits in both languages.
 
@@ -132,7 +132,7 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | GET, POST | `/users` | List or create user accounts (admin) |
 | PATCH | `/users/{username}` | Change role, department, name or password, or disable (admin) |
 | GET | `/audit-log` | Changes to stage targets, alert addresses and user accounts (admin) |
-| GET | `/departments`, `/stages` | Reference data: departments and the 13 stages in order |
+| GET | `/departments`, `/stages` | Reference data: departments and the 14 stages in order |
 | PATCH | `/stages/{code}` | Set or clear the stage's target time, in minutes, at this port (admin) |
 | POST, GET | `/shipments`, `/shipments/{id}` | Register a shipment (bill of lading, ACID, vessel) |
 | GET, PATCH | `/departments/{code}/contacts` | Where the department's alerts are emailed (admin) |
@@ -150,7 +150,7 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | GET | `/alerts/summary` | How many alerts are open now, in total and per kind |
 | GET | `/kpis/release-times`, `/kpis/release-times.csv` | Release-time KPIs for a date range, by stage, department and lane |
 
-Example: an X-ray unit user signs in and records that a container entered X-ray scanning.
+Example: an X-ray unit user signs in and records that a container is waiting for the scanner.
 
 ```bash
 TOKEN=$(curl -s -X POST localhost:8000/auth/login \
@@ -160,16 +160,17 @@ TOKEN=$(curl -s -X POST localhost:8000/auth/login \
 curl -X POST localhost:8000/containers/ZZZU0000010/events \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"stage_code": "xray_scan", "event_type": "enter", "occurred_at": "2026-03-01T10:00:00+02:00"}'
+  -d '{"stage_code": "xray_queue", "event_type": "enter", "occurred_at": "2026-03-01T10:00:00+02:00"}'
 ```
 
-An event is refused with `409 Conflict` if it would make the path inconsistent: entering a stage the container is already in, leaving one it is not in, going back in time within a stage, X-ray for a non-red-lane container, or anything after gate-out.
+An event is refused with `409 Conflict` if it would make the path inconsistent: entering a stage the container is already in, leaving one it is not in, going back in time within a stage, X-ray for a non-red-lane container, a scan without an X-ray queue entry, or anything after gate-out.
 
 ### Inspection, X-ray and holds
 
 The rules follow Damietta's order (see the study, stage 7):
 
-- **Inspection before X-ray.** `xray_scan` can only be entered after a physical inspection visit has been exited.
+- **Inspection before X-ray.** `xray_queue` and `xray_scan` can only be entered after a physical inspection visit has been exited.
+- **Queue, then scan.** The wait for the scanner and the scan are separate stages. Record `enter` on `xray_queue` when the container starts waiting, and `enter` on `xray_scan` when the scan starts: that also records the exit from the queue at the same moment. Every scan, a repeat scan included, needs its own queue entry; with no wait at all, use the same time for both. A container that leaves the queue without a scan (the scanner is down, for example) is recorded with `exit` on `xray_queue`.
 - **Endorsement on the scan.** The X-ray exit must carry the specialist's endorsement as `outcome`: `no_notes` (لا ملاحظات), `densities` (كثافات) or `suspicion` (اشتباه).
 - **Return to inspection.** After `densities` or `suspicion`, `customs_release` is refused until the container has gone back to physical inspection and left it again.
 - **Suspicion hold.** A `suspicion` exit must also carry `report_number` and `memo_number` (the report and the suspicion memo). It opens a hold raised by the X-ray unit and handed to the movement officer, and `customs_release` is refused while the hold is open. The movement officer and the case committee lift it with `POST /holds/{id}/close` once the container has been brought back to physical inspection; the inspection unit, a supervisor or an admin records that.
@@ -188,13 +189,17 @@ curl -X POST localhost:8000/holds/1/close \
 
 The timeline shows the endorsement of each scan, marks an inspection visit that is a return after X-ray, and lists the holds. On the department board an inspection row carries `after_xray` (the endorsement that sent it back, or `null` for a first inspection) and every row `open_hold`. Sample-based inspection under decree 548 of 2025 is not modelled yet.
 
+#### Upgrading from a single X-ray stage
+
+Migration `0012` splits the old `xray_scan` stage. Containers in it at that moment move to `xray_queue` with the same entry time, since a scan lasts only minutes. Finished X-ray visits stay on `xray_scan` and still hold queue and scan together, because the start of the scan was never recorded, so X-ray scan KPIs for periods before the upgrade are too high. A target that was set on `xray_scan` is replaced by the 5 minutes and kept in the audit log. Run `python -m app.alert_job` once just before upgrading, so that the first check afterwards does not hold old visits to the new target.
+
 ### Logins and roles
 
 Every write needs a login. `POST /auth/login` with a username and password returns a bearer token, valid for `ACCESS_TOKEN_HOURS` (default 12, about one shift); send it as `Authorization: Bearer <token>`. `POST /auth/logout` revokes it.
 
 | Role | May |
 | --- | --- |
-| `department` | Belongs to one department. Records enter/exit events only for the stages that department owns, so customs inspection records physical inspection and the X-ray unit records the X-ray scan, but neither can record the other's stage. Registers shipments, containers and declarations. Sees its own department's alerts. A `customs_risk` user also sets the declaration lane. |
+| `department` | Belongs to one department. Records enter/exit events only for the stages that department owns, so customs inspection records physical inspection and the X-ray unit records the X-ray queue and scan, but neither can record the other's stage. Registers shipments, containers and declarations. Sees its own department's alerts. A `customs_risk` user also sets the declaration lane. |
 | `supervisor` | Sees every department's alerts and the KPI reports. Records nothing. |
 | `admin` | Manages users and stage targets, reads the audit log, and may record any stage and set any lane, to correct mistakes. |
 
@@ -217,7 +222,7 @@ Accounts are disabled (`PATCH /users/{username}` with `{"is_active": false}`), n
 
 ### Department dashboard
 
-`GET /departments/{code}/containers` answers "what is waiting on us right now?" for one department. For example, `customs_inspection` sees the red-lane containers in physical inspection, and `customs_xray` sees those that have moved on to the X-ray scan after inspection.
+`GET /departments/{code}/containers` answers "what is waiting on us right now?" for one department. For example, `customs_inspection` sees the red-lane containers in physical inspection, and `customs_xray` sees those that have moved on to X-ray after inspection, with the queue and the scan as separate stages.
 
 - `containers`: the open stage visits, longest wait first, with lane, entry time, dwell so far, and `over_target` (`null` until the stage has a target time).
 - `stages`: per stage, how many containers are in it now, and how many entered and left during `day`.
@@ -244,13 +249,13 @@ In a development container with 50,000 synthetic containers (about 1.07 million 
 
 A periodic check opens an alert when a delay should reach the department that owns it, before the importer has to chase it:
 
-- `stage_over_target`: a container has been in a stage longer than the stage's target. The alert opens at the moment the target was crossed and closes when the container leaves the stage. Physical inspection and the X-ray scan have separate targets, so a slow inspection is never charged to X-ray.
+- `stage_over_target`: a container has been in a stage longer than the stage's target. The alert opens at the moment the target was crossed and closes when the container leaves the stage. Physical inspection, the X-ray queue and the X-ray scan have separate targets, so a slow inspection is never charged to X-ray, and a long queue is never charged to the scan.
 - `free_storage_ending`: the free storage period, counted from the container's first entry into the terminal yard, ends within `STORAGE_WARNING_DAYS` (default 1) or has already ended, and the container has not left the port. It belongs to the terminal operator and closes at gate-out.
 
-Stage targets start empty, and a stage without a target never raises an alert. Set them per port once there are real measurements:
+Targets are in whole minutes. Only the X-ray scan starts with one: 5 minutes, from the project owner's work at the port. All the others, the X-ray queue and physical inspection included, start empty until there are real measurements, and a stage without a target never raises an alert. Set them per port:
 
 ```bash
-curl -X PATCH localhost:8000/stages/xray_scan -H "Authorization: Bearer $TOKEN" \
+curl -X PATCH localhost:8000/stages/valuation -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"target_minutes": 360}'
 ```
 
@@ -317,7 +322,7 @@ curl -X PUT localhost:8000/shipments/1/contacts/broker \
 - Times are in seconds. Percentiles use linear interpolation, the same as PostgreSQL's `percentile_cont` and most spreadsheets.
 - Because the declaration is usually lodged before the vessel arrives, `customs_release` can be longer than `total_release`, which starts at discharge.
 
-Physical inspection and the X-ray scan are separate stages owned by separate departments, so the report shows each one's time on its own; the gap between them counts as waiting.
+Physical inspection, the X-ray queue and the X-ray scan are separate stages, so the report shows each one's time on its own. The time between leaving inspection and joining the X-ray queue counts as waiting; the time in the queue does not, because it belongs to the X-ray unit. The `customs_xray` line under `departments` mixes queue visits and scan visits, so read the two stage lines instead.
 
 `GET /kpis/release-times.csv` returns the same report as a CSV file, one row per measure, with times in hours, ready for a spreadsheet:
 
