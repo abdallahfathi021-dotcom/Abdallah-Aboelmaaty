@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tests.helpers import create_container, create_shipment, record, set_lane
+from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 PAPERS = {"report_number": "TEST-RPT-0001", "memo_number": "TEST-MEMO-0001"}
@@ -31,7 +31,7 @@ def scanned(client) -> str:
     number = create_container(client, shipment_id=shipment["id"])["number"]
     ok(record(client, number, "physical_inspection", "enter", at(0)))
     ok(record(client, number, "physical_inspection", "exit", at(2)))
-    ok(record(client, number, "xray_scan", "enter", at(3)))
+    ok(start_scan(client, number, at(3)))
     return number
 
 

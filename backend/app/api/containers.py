@@ -10,7 +10,7 @@ from app.api.deps import RecorderUser, SessionDep
 from app.dwell import StageVisit, build_timeline
 from app.holds import has_open_hold, open_suspicion_hold
 from app.lanes import container_lane
-from app.models import Container, Hold, Shipment, Stage, StageEvent, UserRole
+from app.models import Container, EventType, Hold, Shipment, Stage, StageEvent, UserRole
 from app.schemas import (
     ContainerCreate,
     ContainerOut,
@@ -23,8 +23,10 @@ from app.schemas import (
 )
 from app.transitions import (
     INSPECTION_STAGE,
+    XRAY_QUEUE_STAGE,
     LoggedEvent,
     TransitionError,
+    ends_xray_queue,
     pending_return_inspection,
     return_after_xray,
     validate_event,
@@ -86,6 +88,9 @@ def record_stage_event(
 
     A department user may only record events for the stages their own
     department owns. Admins may record any stage, to correct mistakes.
+
+    Entering ``xray_scan`` means the scan starts. If the container is still in
+    ``xray_queue``, its exit from the queue is recorded at the same time.
     """
     container = get_container_or_404(session, number)
     # Serialize writers for the same container so two departments recording
@@ -117,6 +122,19 @@ def record_stage_event(
         )
     except TransitionError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
+
+    if ends_xray_queue(history, new):
+        queue = session.scalar(select(Stage).where(Stage.code == XRAY_QUEUE_STAGE))
+        session.add(
+            StageEvent(
+                container_id=container.id,
+                stage=queue,
+                event_type=EventType.EXIT,
+                occurred_at=body.occurred_at,
+                recorded_by=user,
+            )
+        )
+        session.flush()  # numbered before the scan, so the log reads in order
 
     event = StageEvent(
         container_id=container.id,

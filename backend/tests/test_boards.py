@@ -12,7 +12,7 @@ from app.lanes import container_lane
 from app.models import Container, Department, EventType, Lane, Shipment, Stage
 from app.seed_demo import seed
 from app.transitions import LoggedEvent
-from tests.helpers import create_container, create_shipment, record, set_lane
+from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 CAIRO = ZoneInfo("Africa/Cairo")
@@ -53,7 +53,7 @@ def test_a_return_to_inspection_is_open_from_its_own_entry(client):
     number = red_container(client)
     ok(record(client, number, "physical_inspection", "enter", at(0)))
     ok(record(client, number, "physical_inspection", "exit", at(2)))
-    ok(record(client, number, "xray_scan", "enter", at(3)))
+    ok(start_scan(client, number, at(3)))
     ok(record(client, number, "xray_scan", "exit", at(4), outcome="densities"))
     ok(record(client, number, "physical_inspection", "enter", at(6)))
 
@@ -157,7 +157,7 @@ def test_first_inspection_and_suspicion_returns_are_told_apart(client):
     returned = red_container(client)
     ok(record(client, returned, "physical_inspection", "enter", at(0)))
     ok(record(client, returned, "physical_inspection", "exit", at(1)))
-    ok(record(client, returned, "xray_scan", "enter", at(2)))
+    ok(start_scan(client, returned, at(2)))
     papers = {"report_number": "TEST-RPT-0002", "memo_number": "TEST-MEMO-0002"}
     ok(record(client, returned, "xray_scan", "exit", at(3), outcome="suspicion", **papers))
     ok(record(client, returned, "physical_inspection", "enter", at(4)))

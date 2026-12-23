@@ -41,6 +41,7 @@ def red_path(client, inspection_hours: float = 4) -> str:
     i = inspection_hours
     through(client, number, "discharge_and_yard", 0, 10)
     through(client, number, "physical_inspection", 12, 12 + i)
+    through(client, number, "xray_queue", 13 + i, 13 + i)
     through(client, number, "xray_scan", 13 + i, 14 + i)
     through(client, number, "customs_release", 20, 22)
     through(client, number, "gate_out", 30, 31)
@@ -97,7 +98,8 @@ def test_release_times_by_stage_department_and_lane(client):
     assert inspection["visits"]["count"] == 2
     assert inspection["visits"]["median_seconds"] == 4 * 3600
     assert stage(result, "xray_scan")["visits"]["median_seconds"] == 3600
-    assert department(result, "customs_xray")["visits"]["count"] == 2
+    # A queue visit and a scan visit for each of the two containers.
+    assert department(result, "customs_xray")["visits"]["count"] == 4
 
     lanes = {k["lane"]: k for k in result["lanes"]}
     assert [k["lane"] for k in result["lanes"]] == ["green", "red"]

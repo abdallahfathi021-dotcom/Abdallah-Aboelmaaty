@@ -15,7 +15,7 @@ from app.alerts import StoragePolicy
 from app.mailer import MailRefused, MailRetry, MailUnknown
 from app.models import AlertDelivery
 from app.notify import deliver_pending
-from tests.helpers import create_container, create_shipment, record, set_lane
+from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 H = timedelta(hours=1)
@@ -128,7 +128,7 @@ def test_inspection_then_xray_go_to_their_own_units(client, session, mailer, del
     client.patch("/stages/xray_scan", json={"target_minutes": 60})
     number = slow_inspection(client)
     record(client, number, "physical_inspection", "exit", T0 + H)
-    record(client, number, "xray_scan", "enter", T0 + 2 * H)
+    start_scan(client, number, T0 + 2 * H)
     run_check(session, T0 + 4 * H, None, email=True)
     deliver(T0 + 4 * H)
     assert mailer.to == ["xray@example.com"]

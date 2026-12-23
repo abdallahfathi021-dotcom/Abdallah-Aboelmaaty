@@ -6,7 +6,7 @@ from app.alert_job import run_check, storage_policy
 from app.alerts import StoragePolicy
 from app.config import Settings
 from app.models import Alert, AlertCheck, AlertKind
-from tests.helpers import create_container, create_shipment, record, set_lane
+from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 H = timedelta(hours=1)
@@ -57,7 +57,7 @@ def test_xray_after_inspection_gets_its_own_alert(client, session):
     record(client, number, "physical_inspection", "enter", T0)
     run_check(session, T0 + 5 * H, None)
     record(client, number, "physical_inspection", "exit", T0 + 6 * H)
-    record(client, number, "xray_scan", "enter", T0 + 7 * H)
+    start_scan(client, number, T0 + 7 * H)
     run_check(session, T0 + 10 * H, None)
 
     inspection, xray = alerts(session)
@@ -149,7 +149,7 @@ def test_inspection_and_xray_missed_between_checks_each_get_an_alert(client, ses
 
     record(client, number, "physical_inspection", "enter", T0 + H)
     record(client, number, "physical_inspection", "exit", T0 + 2 * H)
-    record(client, number, "xray_scan", "enter", T0 + 3 * H)
+    start_scan(client, number, T0 + 3 * H)
     record(client, number, "xray_scan", "exit", T0 + 6 * H)
     assert run_check(session, T0 + 7 * H, None).missed == 1
 
@@ -223,3 +223,21 @@ def test_each_check_is_logged(client, session):
         (T0 + 5 * H, 1, 0, 0),
         (T0 + 7 * H, 0, 1, 0),
     ]
+
+
+def test_five_minute_scan_target_ignores_the_wait_in_the_queue(client, session):
+    # The targets of a new installation, nothing set by hand.
+    number = create_container(client)["number"]
+    record(client, number, "physical_inspection", "enter", T0)
+    record(client, number, "physical_inspection", "exit", T0 + H)
+    start = T0 + 9 * H
+    minute = timedelta(minutes=1)
+    start_scan(client, number, start, queued_at=T0 + H)
+
+    assert run_check(session, start - minute, None).opened == 0  # eight hours in the queue
+    assert run_check(session, start + 5 * minute, None).opened == 0
+    assert run_check(session, start + 6 * minute, None).opened == 1
+    alert = session.scalars(select(Alert)).one()
+    assert (alert.stage.code, alert.target_minutes) == ("xray_scan", 5)
+    assert alert.visit_entered_at == start
+    assert alert.due_at == start + 5 * minute

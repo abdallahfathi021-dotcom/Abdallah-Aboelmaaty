@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import AuditEntry
-from tests.helpers import create_container, create_shipment, record, set_lane
+from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 
@@ -51,12 +51,16 @@ def test_inspection_and_xray_are_recorded_by_their_own_departments(as_user, red_
     xray = as_user("department", "customs_xray")
     assert record(inspection, red_container, "physical_inspection", "enter", hours(1)).is_success
     assert record(inspection, red_container, "physical_inspection", "exit", hours(3)).is_success
-    assert record(xray, red_container, "xray_scan", "enter", hours(4)).is_success
+    assert start_scan(xray, red_container, hours(4)).is_success
     assert record(xray, red_container, "xray_scan", "exit", hours(5)).is_success
-    assert record(inspection, red_container, "xray_scan", "enter", hours(6)).status_code == 403
+    assert record(inspection, red_container, "xray_queue", "enter", hours(6)).status_code == 403
 
     timeline = inspection.get(f"/containers/{red_container}/timeline").json()
-    assert [v["stage_code"] for v in timeline["visits"]] == ["physical_inspection", "xray_scan"]
+    assert [v["stage_code"] for v in timeline["visits"]] == [
+        "physical_inspection",
+        "xray_queue",
+        "xray_scan",
+    ]
 
 
 @pytest.mark.parametrize("role", ["supervisor"])

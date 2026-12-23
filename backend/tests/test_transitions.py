@@ -6,6 +6,7 @@ from app.models import EventType, Lane
 from app.transitions import (
     LoggedEvent,
     TransitionError,
+    ends_xray_queue,
     open_stages,
     pending_return_inspection,
     return_after_xray,
@@ -33,11 +34,17 @@ def check(history, new, *, red_lane_only=False, lane=None, has_open_hold=False):
 
 
 INSPECTED = [ev("physical_inspection", ENTER, 0), ev("physical_inspection", EXIT, 2)]
+QUEUED = [*INSPECTED, ev("xray_queue", ENTER, 2.5)]
 
 
 def scanned(endorsement: str, at: float = 4) -> list[LoggedEvent]:
-    """Inspection, then an X-ray scan ending with ``endorsement``."""
-    return [*INSPECTED, ev("xray_scan", ENTER, at - 1), ev("xray_scan", EXIT, at, endorsement)]
+    """Inspection, the X-ray queue, then a scan ending with ``endorsement``."""
+    return [
+        *QUEUED,
+        ev("xray_queue", EXIT, at - 1),
+        ev("xray_scan", ENTER, at - 1),
+        ev("xray_scan", EXIT, at, endorsement),
+    ]
 
 
 def test_open_stages_tracks_enters_and_exits():
@@ -56,7 +63,7 @@ def test_cannot_enter_a_stage_twice_without_leaving():
 
 
 def test_can_reenter_a_stage_after_leaving_it():
-    check(scanned("no_notes"), ev("xray_scan", ENTER, 6))
+    check([*scanned("no_notes"), ev("xray_queue", ENTER, 5)], ev("xray_scan", ENTER, 6))
 
 
 def test_cannot_exit_a_stage_never_entered():
@@ -81,7 +88,8 @@ def test_red_only_stage_rejected_for_green_lane():
 
 @pytest.mark.parametrize("lane", [Lane.RED, None])
 def test_red_only_stage_allowed_for_red_or_unknown_lane(lane):
-    check(INSPECTED, ev("xray_scan", ENTER, 3), red_lane_only=True, lane=lane)
+    check(INSPECTED, ev("xray_queue", ENTER, 3), red_lane_only=True, lane=lane)
+    check(QUEUED, ev("xray_scan", ENTER, 3), red_lane_only=True, lane=lane)
 
 
 def test_nothing_after_gate_out():
@@ -100,13 +108,59 @@ def test_small_clock_skew_is_tolerated():
     check([], LoggedEvent("valuation", ENTER, NOW + timedelta(minutes=2)))
 
 
-def test_xray_needs_a_finished_inspection():
+@pytest.mark.parametrize("stage", ["xray_queue", "xray_scan"])
+def test_xray_needs_a_finished_inspection(stage):
     with pytest.raises(TransitionError, match="finished physical inspection"):
-        check([], ev("xray_scan", ENTER, 0))
+        check([], ev(stage, ENTER, 0))
     # Still inside inspection: the sample is not taken yet.
     with pytest.raises(TransitionError, match="finished physical inspection"):
-        check([ev("physical_inspection", ENTER, 0)], ev("xray_scan", ENTER, 1))
-    check(INSPECTED, ev("xray_scan", ENTER, 3))
+        check([ev("physical_inspection", ENTER, 0)], ev(stage, ENTER, 1))
+
+
+def test_xray_scan_needs_a_queue_entry():
+    with pytest.raises(TransitionError, match="queue entry first"):
+        check(INSPECTED, ev("xray_scan", ENTER, 3))
+    check(INSPECTED, ev("xray_queue", ENTER, 3))
+    # Still in the queue, or already called out of it.
+    check(QUEUED, ev("xray_scan", ENTER, 3))
+    check([*QUEUED, ev("xray_queue", EXIT, 3)], ev("xray_scan", ENTER, 3.1))
+    # No wait at all is a queue of zero length.
+    check(QUEUED, ev("xray_scan", ENTER, 2.5))
+
+
+def test_each_scan_needs_its_own_queue_entry():
+    with pytest.raises(TransitionError, match="queue entry first"):
+        check(scanned("no_notes"), ev("xray_scan", ENTER, 6))
+
+
+def test_scan_cannot_start_before_the_queue():
+    with pytest.raises(TransitionError, match="earlier than the last X-ray queue event"):
+        check(QUEUED, ev("xray_scan", ENTER, 2.2))
+    with pytest.raises(TransitionError, match="earlier than the last X-ray queue event"):
+        check([*QUEUED, ev("xray_queue", EXIT, 4)], ev("xray_scan", ENTER, 3))
+
+
+def test_cannot_queue_during_or_before_an_earlier_scan():
+    scanning = [*QUEUED, ev("xray_queue", EXIT, 3), ev("xray_scan", ENTER, 3)]
+    with pytest.raises(TransitionError, match="being scanned"):
+        check(scanning, ev("xray_queue", ENTER, 3.5))
+    with pytest.raises(TransitionError, match="earlier than the last X-ray scan"):
+        check(scanned("no_notes", at=4), ev("xray_queue", ENTER, 3.5))
+    check(scanned("no_notes", at=4), ev("xray_queue", ENTER, 4))
+
+
+def test_a_scan_from_before_the_queue_was_recorded_can_be_followed_by_another():
+    old = [*INSPECTED, ev("xray_scan", ENTER, 3), ev("xray_scan", EXIT, 5, "densities")]
+    with pytest.raises(TransitionError, match="queue entry first"):
+        check(old, ev("xray_scan", ENTER, 6))
+    check([*old, ev("xray_queue", ENTER, 6)], ev("xray_scan", ENTER, 7))
+
+
+def test_starting_the_scan_ends_an_open_queue():
+    start = ev("xray_scan", ENTER, 3)
+    assert ends_xray_queue(QUEUED, start)
+    assert not ends_xray_queue([*QUEUED, ev("xray_queue", EXIT, 3)], start)
+    assert not ends_xray_queue(QUEUED, ev("valuation", ENTER, 3))
 
 
 def test_inspection_finished_after_the_scan_time_does_not_count():
@@ -155,8 +209,13 @@ def test_release_waits_for_the_return_to_inspection(endorsement):
 def test_return_inspection_can_be_scanned_again():
     history = [*scanned("densities"), ev("physical_inspection", ENTER, 5)]
     history.append(ev("physical_inspection", EXIT, 6))
+    history.append(ev("xray_queue", ENTER, 6.5))
     check(history, ev("xray_scan", ENTER, 7))
-    history += [ev("xray_scan", ENTER, 7), ev("xray_scan", EXIT, 8, "densities")]
+    history += [
+        ev("xray_queue", EXIT, 7),
+        ev("xray_scan", ENTER, 7),
+        ev("xray_scan", EXIT, 8, "densities"),
+    ]
     # The latest scan asks for another return to inspection.
     with pytest.raises(TransitionError, match="back to physical inspection"):
         check(history, ev("customs_release", ENTER, 9))
