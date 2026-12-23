@@ -23,7 +23,8 @@ describe("buildPath", () => {
   it("lists stages in path order, physical inspection before X-ray", () => {
     const shuffled = [...STAGES].reverse();
     const codes = buildPath(shuffled, timeline({})).map((row) => row.stage.code);
-    expect(codes.indexOf("physical_inspection")).toBeLessThan(codes.indexOf("xray_scan"));
+    const at = codes.indexOf("physical_inspection");
+    expect(codes.slice(at, at + 3)).toEqual(["physical_inspection", "xray_queue", "xray_scan"]);
     expect(codes[0]).toBe("vessel_arrival");
     expect(codes.at(-1)).toBe("gate_out");
   });

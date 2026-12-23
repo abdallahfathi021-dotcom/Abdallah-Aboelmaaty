@@ -10,8 +10,8 @@ export interface PathRow {
 }
 
 /**
- * One row per stage, in the port's order (physical inspection before the
- * X-ray scan at Damietta), with what the timeline says about it.
+ * One row per stage, in the port's order (at Damietta: physical
+ * inspection, then the X-ray queue, then the scan), with what the timeline says about it.
  *
  * Red-lane-only stages are "skipped" for a container whose lane is known and
  * not red, unless it somehow has visits there.
