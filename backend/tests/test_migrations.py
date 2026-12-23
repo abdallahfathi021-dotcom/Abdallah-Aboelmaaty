@@ -1,0 +1,149 @@
+"""Migrations that change data, run against rows written before them.
+
+Each test migrates inside a transaction that is rolled back, so the schema the
+other tests use is left alone.
+"""
+
+import pytest
+from alembic import command
+from sqlalchemy import text
+
+from tests.conftest import _alembic_config
+
+
+@pytest.fixture
+def migrate(engine):
+    """``(connection, upgrade, downgrade)`` on a database that is rolled back."""
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        config = _alembic_config()
+        config.attributes["connection"] = connection
+        yield (
+            connection,
+            lambda revision: command.upgrade(config, revision),
+            lambda revision: command.downgrade(config, revision),
+        )
+        transaction.rollback()
+
+
+def stage_value(connection, code: str, column: str):
+    return connection.scalar(text(f"SELECT {column} FROM stages WHERE code = :c"), {"c": code})
+
+
+def test_targets_in_hours_keep_their_value_in_minutes(migrate):
+    connection, upgrade, downgrade = migrate
+    downgrade("0010")
+    connection.execute(text("UPDATE stages SET target_hours = 6 WHERE code = 'valuation'"))
+
+    upgrade("0011")
+    assert stage_value(connection, "valuation", "target_minutes") == 360
+    assert stage_value(connection, "gate_out", "target_minutes") is None
+
+    # Whole hours cannot hold 90 minutes: rounded up, never down to zero.
+    connection.execute(text("UPDATE stages SET target_minutes = 90 WHERE code = 'valuation'"))
+    downgrade("0010")
+    assert stage_value(connection, "valuation", "target_hours") == 2
+
+
+def add_container(connection, number: str, events: list[tuple[str, str, int]]) -> int:
+    """A container with ``(stage, enter or exit, minutes after 08:00)`` events."""
+    container_id = connection.scalar(
+        text("INSERT INTO containers (number) VALUES (:n) RETURNING id"), {"n": number}
+    )
+    for stage, event_type, minutes in events:
+        connection.execute(
+            text(
+                "INSERT INTO stage_events (container_id, stage_id, event_type, occurred_at)"
+                " SELECT :c, id, CAST(:e AS event_type),"
+                " timestamptz '2026-03-01 08:00+00' + make_interval(mins => :m)"
+                " FROM stages WHERE code = :s"
+            ),
+            {"c": container_id, "s": stage, "e": event_type, "m": minutes},
+        )
+    return container_id
+
+
+def events_of(connection, container_id: int) -> list[tuple[str, str, int]]:
+    rows = connection.execute(
+        text(
+            "SELECT s.code, e.event_type,"
+            " extract(epoch FROM e.occurred_at - timestamptz '2026-03-01 08:00+00')::int / 60"
+            " FROM stage_events e JOIN stages s ON s.id = e.stage_id"
+            " WHERE e.container_id = :c ORDER BY e.occurred_at, e.id"
+        ),
+        {"c": container_id},
+    )
+    return [tuple(row) for row in rows]
+
+
+def stage_order(connection) -> list[tuple[int, str]]:
+    return [
+        tuple(r) for r in connection.execute(text("SELECT sequence, code FROM stages ORDER BY 1"))
+    ]
+
+
+def test_xray_stage_is_split_and_open_visits_become_queue(migrate):
+    connection, upgrade, downgrade = migrate
+    downgrade("0011")
+    before = stage_order(connection)
+    connection.execute(text("UPDATE stages SET target_minutes = 360 WHERE code = 'xray_scan'"))
+    waiting = add_container(connection, "ZZZU9000001", [("xray_scan", "enter", 60)])
+    done = [("xray_scan", "enter", 60), ("xray_scan", "exit", 180)]
+    finished = add_container(connection, "ZZZU9000002", done)
+    again = add_container(connection, "ZZZU9000003", [*done, ("xray_scan", "enter", 300)])
+
+    upgrade("0012")
+    order = stage_order(connection)
+    assert [sequence for sequence, _ in order] == list(range(1, 15))
+    assert order[5:8] == [(6, "physical_inspection"), (7, "xray_queue"), (8, "xray_scan")]
+    assert stage_value(connection, "xray_scan", "target_minutes") == 5
+    assert stage_value(connection, "xray_queue", "target_minutes") is None
+    assert stage_value(connection, "physical_inspection", "target_minutes") is None
+
+    assert events_of(connection, waiting) == [("xray_queue", "enter", 60)]
+    # Nobody recorded when these scans began, so they are left as they were.
+    assert events_of(connection, finished) == done
+    assert events_of(connection, again) == [*done, ("xray_queue", "enter", 300)]
+
+    (changes,) = connection.scalars(
+        text("SELECT changes FROM audit_log WHERE entity_key = 'xray_scan'")
+    )
+    assert changes == {"target_minutes": {"old": 360, "new": 5}}
+
+    downgrade("0011")
+    assert stage_order(connection) == before
+    assert events_of(connection, waiting) == [("xray_scan", "enter", 60)]
+
+
+def test_downgrade_joins_queue_and_scan_into_one_visit(migrate):
+    connection, _, downgrade = migrate
+    scanned = add_container(
+        connection,
+        "ZZZU9000001",
+        [
+            ("xray_queue", "enter", 60),
+            ("xray_queue", "exit", 170),
+            ("xray_scan", "enter", 170),
+            ("xray_scan", "exit", 180),
+        ],
+    )
+    connection.execute(
+        text(
+            "INSERT INTO alerts (kind, container_id, stage_id, department_id,"
+            " visit_entered_at, due_at, opened_at)"
+            " SELECT 'stage_over_target', :c, id, department_id, now(), now(), now()"
+            " FROM stages WHERE code IN ('xray_queue', 'xray_scan')"
+        ),
+        {"c": scanned},
+    )
+
+    downgrade("0011")
+    assert events_of(connection, scanned) == [
+        ("xray_scan", "enter", 60),
+        ("xray_scan", "exit", 180),
+    ]
+    assert stage_value(connection, "xray_scan", "target_minutes") is None
+    alerts = connection.execute(
+        text("SELECT s.code, a.closed_at IS NULL FROM alerts a JOIN stages s ON s.id = a.stage_id")
+    )
+    assert [tuple(row) for row in alerts] == [("xray_scan", False)] * 2

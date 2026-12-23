@@ -41,6 +41,7 @@ def red_path(client, inspection_hours: float = 4) -> str:
     i = inspection_hours
     through(client, number, "discharge_and_yard", 0, 10)
     through(client, number, "physical_inspection", 12, 12 + i)
+    through(client, number, "xray_queue", 13 + i, 13 + i)
     through(client, number, "xray_scan", 13 + i, 14 + i)
     through(client, number, "customs_release", 20, 22)
     through(client, number, "gate_out", 30, 31)
@@ -77,7 +78,7 @@ def test_empty_period(client):
         "pre_registration",
         "pre_arrival_declaration",
     ]
-    assert len(result["stages"]) == 13
+    assert len(result["stages"]) == 14
     assert result["lanes"] == []
 
 
@@ -97,7 +98,8 @@ def test_release_times_by_stage_department_and_lane(client):
     assert inspection["visits"]["count"] == 2
     assert inspection["visits"]["median_seconds"] == 4 * 3600
     assert stage(result, "xray_scan")["visits"]["median_seconds"] == 3600
-    assert department(result, "customs_xray")["visits"]["count"] == 2
+    # A queue visit and a scan visit for each of the two containers.
+    assert department(result, "customs_xray")["visits"]["count"] == 4
 
     lanes = {k["lane"]: k for k in result["lanes"]}
     assert [k["lane"] for k in result["lanes"]] == ["green", "red"]
@@ -132,14 +134,16 @@ def test_period_is_in_port_days(client):
 
 
 def test_over_target_now(client, session):
-    session.execute(update(Stage).where(Stage.code == "physical_inspection").values(target_hours=6))
+    session.execute(
+        update(Stage).where(Stage.code == "physical_inspection").values(target_minutes=360)
+    )
     waiting = container(client, "red")
     through(client, waiting, "physical_inspection", 0)  # still in inspection since T0
 
     result = report(client)
     assert result["over_target_now"] == 1
     assert stage(result, "physical_inspection")["over_target_now"] == 1
-    assert stage(result, "physical_inspection")["target_hours"] == 6
+    assert stage(result, "physical_inspection")["target_minutes"] == 360
     assert department(result, "customs_inspection")["over_target_now"] == 1
     assert stage(result, "xray_scan")["over_target_now"] == 0
     assert report(client, lane="green")["over_target_now"] == 0
@@ -176,8 +180,8 @@ def test_csv_export(client):
     by_key = {(r["measure"], r["group"]): r for r in rows}
     total = by_key[("total_release", "all")]
     assert total["count"] == "2"
-    assert total["median_hours"] == "20.00"
-    assert by_key[("stage", "xray_scan")]["median_hours"] == "1.00"
+    assert total["median_hours"] == "20.000"
+    assert by_key[("stage", "xray_scan")]["median_hours"] == "1.000"
     assert by_key[("stage", "valuation")]["median_hours"] == ""
     assert by_key[("lane", "red")]["share"] == "0.5000"
     assert ("department", "customs_inspection") in by_key

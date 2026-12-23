@@ -39,6 +39,13 @@ def record(client, number: str, stage: str, event_type: str, at, **extra):
     return client.post(f"/containers/{number}/events", json=body | extra)
 
 
+def start_scan(client, number: str, at, *, queued_at=None):
+    """Queue for X-ray (at the same moment unless ``queued_at``) and start the scan."""
+    queued = record(client, number, "xray_queue", "enter", queued_at or at)
+    assert queued.status_code == 201, queued.text
+    return record(client, number, "xray_scan", "enter", at)
+
+
 def set_lane(client, shipment_id: int, lane: str) -> None:
     serial = next(_serials)
     declaration = client.post(

@@ -21,7 +21,7 @@ const BOARD: DepartmentBoard = {
       stage_code: "xray_scan",
       stage_name: "X-ray scan",
       stage_name_ar: "الفحص بالأشعة",
-      target_hours: 2,
+      target_minutes: 120,
       in_stage_now: 2,
       entered_on_day: 5,
       left_on_day: 3,
@@ -70,7 +70,7 @@ describe("DepartmentBoardPage", () => {
     const card = screen.getByRole("heading", { name: "X-ray scan" }).closest("article")!;
     expect(card).toHaveTextContent("In stage now2");
     expect(card).toHaveTextContent("Entered on 1 Mar 20265");
-    expect(card).toHaveTextContent("Target2 h");
+    expect(card).toHaveTextContent(/Target2 hrs?/);
 
     const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
     expect(rows[0]).toHaveTextContent(CONTAINER);
@@ -81,6 +81,41 @@ describe("DepartmentBoardPage", () => {
       "href",
       `/containers/${CONTAINER}`,
     );
+  });
+
+  it("shows the X-ray queue and the scan separately, with the scan target in minutes", async () => {
+    const [scan] = BOARD.stages;
+    const [slow, other] = BOARD.containers;
+    const board: DepartmentBoard = {
+      ...BOARD,
+      stages: [
+        {
+          ...scan!,
+          stage_code: "xray_queue",
+          stage_name: "X-ray queue",
+          stage_name_ar: "انتظار الفحص بالأشعة",
+          target_minutes: null,
+          in_stage_now: 1,
+        },
+        { ...scan!, target_minutes: 5, in_stage_now: 1 },
+      ],
+      containers: [
+        { ...slow!, stage_code: "xray_queue", over_target: null },
+        { ...other!, dwell_seconds: 7 * 60, over_target: true },
+      ],
+    };
+    mockApi({ "/departments/customs_xray/containers": { body: board }, ...NOT_SIGNED_IN });
+    renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
+
+    const card = (name: string) => screen.getByRole("heading", { name }).closest("article")!;
+    expect(await screen.findByRole("heading", { name: "X-ray queue" })).toBeVisible();
+    expect(card("X-ray queue")).toHaveTextContent("TargetNo target set");
+    expect(card("X-ray scan")).toHaveTextContent(/Target5 mins?/);
+
+    const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+    expect(rows[0]).toHaveTextContent("X-ray queue");
+    expect(rows[0]).not.toHaveClass("over-target");
+    expect(rows[1]).toHaveTextContent(/X-ray scan.*7 mins?.*Over target/);
   });
 
   it("asks the API again when the lane filter changes", async () => {
@@ -150,7 +185,7 @@ describe("DepartmentBoardPage", () => {
     opened_at: "2026-03-01T14:00:00Z",
     closed_at: null,
     close_reason: null,
-    target_hours: 2,
+    target_minutes: 120,
   };
 
   it("shows the count and list of the department's open alerts", async () => {
@@ -176,7 +211,7 @@ describe("DepartmentBoardPage", () => {
   });
 
   it("tells free storage that is ending from storage that has ended", async () => {
-    const storage: Alert = { ...OVER_TARGET, kind: "free_storage_ending", target_hours: null };
+    const storage: Alert = { ...OVER_TARGET, kind: "free_storage_ending", target_minutes: null };
     mockApi({
       "/departments/customs_xray/containers": { body: BOARD },
       ...alertRequests(

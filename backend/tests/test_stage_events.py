@@ -6,6 +6,7 @@ from tests.helpers import (
     new_container_number,
     record,
     set_lane,
+    start_scan,
 )
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
@@ -99,7 +100,7 @@ def test_xray_exit_records_the_endorsement(client):
     number = red_container(client)
     assert record(client, number, "physical_inspection", "enter", hours(0)).status_code == 201
     assert record(client, number, "physical_inspection", "exit", hours(1)).status_code == 201
-    assert record(client, number, "xray_scan", "enter", hours(2)).status_code == 201
+    assert start_scan(client, number, hours(2)).status_code == 201
 
     response = record(client, number, "xray_scan", "exit", hours(3), outcome=None)
     assert response.status_code == 409
@@ -116,3 +117,44 @@ def test_xray_exit_records_the_endorsement(client):
     assert record(client, number, "physical_inspection", "enter", hours(4)).status_code == 201
     assert record(client, number, "physical_inspection", "exit", hours(5)).status_code == 201
     assert record(client, number, "customs_release", "enter", hours(6)).status_code == 201
+
+
+def test_starting_the_scan_records_the_end_of_the_queue(client, as_user):
+    number = red_container(client)
+    record(client, number, "physical_inspection", "enter", hours(0))
+    record(client, number, "physical_inspection", "exit", hours(1))
+    xray = as_user("department", "customs_xray")
+    assert start_scan(xray, number, hours(3), queued_at=hours(2)).status_code == 201
+
+    events = client.get(f"/containers/{number}/events").json()[2:]
+    assert [(e["stage_code"], e["event_type"]) for e in events] == [
+        ("xray_queue", "enter"),
+        ("xray_queue", "exit"),
+        ("xray_scan", "enter"),
+    ]
+    assert events[1]["occurred_at"] == events[2]["occurred_at"]
+    assert (
+        events[1]["recorded_by"]
+        == events[2]["recorded_by"]
+        == xray.get("/auth/me").json()["username"]
+    )
+
+
+def test_scan_without_a_queue_entry_is_a_conflict(client):
+    number = red_container(client)
+    record(client, number, "physical_inspection", "enter", hours(0))
+    record(client, number, "physical_inspection", "exit", hours(1))
+    response = record(client, number, "xray_scan", "enter", hours(2))
+    assert response.status_code == 409
+    assert "queue entry first" in response.json()["detail"]
+    assert len(client.get(f"/containers/{number}/events").json()) == 2
+
+
+def test_a_container_can_leave_the_queue_without_a_scan(client):
+    number = red_container(client)
+    record(client, number, "physical_inspection", "enter", hours(0))
+    record(client, number, "physical_inspection", "exit", hours(1))
+    assert record(client, number, "xray_queue", "enter", hours(2)).status_code == 201
+    # The scanner is down, for example. No endorsement is needed: nothing was scanned.
+    assert record(client, number, "xray_queue", "exit", hours(3)).status_code == 201
+    assert start_scan(client, number, hours(5), queued_at=hours(4)).status_code == 201

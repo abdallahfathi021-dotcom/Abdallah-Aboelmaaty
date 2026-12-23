@@ -10,14 +10,15 @@ const ROWS: Row[] = [
   [4, "discharge_and_yard", "Discharge and yard storage", "التفريغ والتخزين في الساحة", "terminal_operator", "Terminal operator", "شركة المحطة", false],
   [5, "classification_and_lane", "Classification and lane assignment", "التصنيف وتحديد المسار", "customs_risk", "Customs: risk management and tariff", "الجمارك: إدارة المخاطر والتصنيف", false],
   [6, "physical_inspection", "Physical inspection and sampling", "المعاينة الفعلية وسحب العينات", "customs_inspection", "Customs: physical inspection", "الجمارك: المعاينة الفعلية", true],
-  [7, "xray_scan", "X-ray scan", "الفحص بالأشعة", "customs_xray", "Customs: X-ray scanning", "الجمارك: الفحص بالأشعة", true],
-  [13, "gate_out", "Gate-out", "الخروج من البوابة", "customs_gate", "Customs: exit gate", "الجمارك: بوابة الخروج", false],
+  [7, "xray_queue", "X-ray queue", "انتظار الفحص بالأشعة", "customs_xray", "Customs: X-ray scanning", "الجمارك: الفحص بالأشعة", true],
+  [8, "xray_scan", "X-ray scan", "الفحص بالأشعة", "customs_xray", "Customs: X-ray scanning", "الجمارك: الفحص بالأشعة", true],
+  [14, "gate_out", "Gate-out", "الخروج من البوابة", "customs_gate", "Customs: exit gate", "الجمارك: بوابة الخروج", false],
 ]; // prettier-ignore
 
 export const STAGES: Stage[] = ROWS.map(
   ([sequence, code, name, name_ar, deptCode, deptName, deptNameAr, red], index) => {
     const department: Department = { id: index + 1, code: deptCode, name: deptName, name_ar: deptNameAr };
-    return { id: index + 1, code, sequence, name, name_ar, department, target_hours: null, red_lane_only: red };
+    return { id: index + 1, code, sequence, name, name_ar, department, target_minutes: code === "xray_scan" ? 5 : null, red_lane_only: red };
   },
 );
 

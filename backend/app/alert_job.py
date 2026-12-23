@@ -80,7 +80,7 @@ def run_check(
     session.execute(select(func.pg_advisory_xact_lock(_LOCK_KEY)))
 
     stages = {s.code: s for s in session.scalars(select(Stage))}
-    targets = {code: s.target_hours for code, s in stages.items() if s.target_hours is not None}
+    targets = {code: s.target_minutes for code, s in stages.items() if s.target_minutes is not None}
 
     stored = list(session.scalars(select(Alert).where(Alert.closed_at.is_(None))))
     by_id = {s.id: s for s in stages.values()}
@@ -135,7 +135,7 @@ def run_check(
                 visit_entered_at=item.visit_entered_at,
                 due_at=item.due_at,
                 opened_at=item.opened_at,
-                target_hours=item.target_hours,
+                target_minutes=item.target_minutes,
             )
         )
     session.add_all(opened)
@@ -220,7 +220,7 @@ def _store_missed(
                 opened_at=item.due.opened_at,
                 closed_at=item.closed_at,
                 close_reason=item.reason,
-                target_hours=item.due.target_hours,
+                target_minutes=item.due.target_minutes,
             )
         )
     return len(missed)

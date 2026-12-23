@@ -105,7 +105,7 @@ def test_user_changes_are_in_the_audit_log_without_passwords(client, session):
     new_user(client)
     client.patch("/users/test-xray-1", json={"department_code": "customs_inspection"})
     client.patch("/users/test-xray-1", json={"password": "another-password-9"})
-    client.patch("/stages/physical_inspection", json={"target_hours": 8})
+    client.patch("/stages/physical_inspection", json={"target_minutes": 480})
 
     entries = client.get("/audit-log", params={"entity_type": "user"}).json()
     mine = [e for e in entries if e["entity_key"] == "test-xray-1"]
@@ -124,4 +124,4 @@ def test_user_changes_are_in_the_audit_log_without_passwords(client, session):
     assert "long-enough-password" not in str(stored)
 
     stage = client.get("/audit-log", params={"entity_key": "physical_inspection"}).json()
-    assert stage[0]["changes"] == {"target_hours": {"old": None, "new": 8}}
+    assert stage[0]["changes"] == {"target_minutes": {"old": None, "new": 480}}

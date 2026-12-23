@@ -87,7 +87,7 @@ describe("TimelinePage", () => {
     const inspection = path.find((li) => li.textContent?.includes("Physical inspection"))!;
     expect(inspection).toHaveTextContent("Done");
     expect(inspection).toHaveTextContent(/Time in stage: 6 hrs?/);
-    const xray = path.find((li) => li.textContent?.includes("X-ray scan"))!;
+    const xray = path.find((li) => li.querySelector(".step-name")?.textContent === "X-ray scan")!;
     expect(xray).toHaveTextContent("In progress");
     expect(xray).toHaveTextContent("still there");
   });
@@ -169,7 +169,7 @@ describe("TimelinePage", () => {
     expect(screen.getByText(/Report TEST-RPT-0001, suspicion memo TEST-MEMO-0001/)).toBeVisible();
     expect(screen.getByText("Return after X-ray (Suspicion)")).toBeVisible();
     const steps = screen.getAllByRole("listitem").filter((li) => li.classList.contains("step"));
-    const xrayStep = steps.find((li) => li.textContent?.includes("X-ray scan"))!;
+    const xrayStep = steps.find((li) => li.querySelector(".step-name")?.textContent === "X-ray scan")!;
     expect(xrayStep).toHaveTextContent("X-ray endorsement: Suspicion");
   });
 });

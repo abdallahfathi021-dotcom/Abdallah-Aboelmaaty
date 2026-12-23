@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import AuditEntry
-from tests.helpers import create_container, create_shipment, record, set_lane
+from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 
@@ -51,12 +51,16 @@ def test_inspection_and_xray_are_recorded_by_their_own_departments(as_user, red_
     xray = as_user("department", "customs_xray")
     assert record(inspection, red_container, "physical_inspection", "enter", hours(1)).is_success
     assert record(inspection, red_container, "physical_inspection", "exit", hours(3)).is_success
-    assert record(xray, red_container, "xray_scan", "enter", hours(4)).is_success
+    assert start_scan(xray, red_container, hours(4)).is_success
     assert record(xray, red_container, "xray_scan", "exit", hours(5)).is_success
-    assert record(inspection, red_container, "xray_scan", "enter", hours(6)).status_code == 403
+    assert record(inspection, red_container, "xray_queue", "enter", hours(6)).status_code == 403
 
     timeline = inspection.get(f"/containers/{red_container}/timeline").json()
-    assert [v["stage_code"] for v in timeline["visits"]] == ["physical_inspection", "xray_scan"]
+    assert [v["stage_code"] for v in timeline["visits"]] == [
+        "physical_inspection",
+        "xray_queue",
+        "xray_scan",
+    ]
 
 
 @pytest.mark.parametrize("role", ["supervisor"])
@@ -73,7 +77,7 @@ def test_recording_needs_a_login(anon_client, red_container):
 def test_writes_need_a_login(anon_client):
     assert anon_client.post("/shipments", json={"bill_of_lading": "TESTBLANON"}).status_code == 401
     assert anon_client.post("/containers", json={"number": "ZZZU0000010"}).status_code == 401
-    assert anon_client.patch("/stages/xray_scan", json={"target_hours": 4}).status_code == 401
+    assert anon_client.patch("/stages/xray_scan", json={"target_minutes": 240}).status_code == 401
 
 
 def test_reading_the_path_stays_open(anon_client, red_container):
@@ -109,15 +113,15 @@ def test_only_risk_management_or_admin_sets_the_lane(client, as_user):
 
 def test_only_admins_set_stage_targets_and_changes_are_audited(client, as_user, session):
     assert (
-        as_user("supervisor").patch("/stages/xray_scan", json={"target_hours": 4}).status_code
+        as_user("supervisor").patch("/stages/xray_scan", json={"target_minutes": 240}).status_code
         == 403
     )
     dept = as_user("department", "customs_xray")
-    assert dept.patch("/stages/xray_scan", json={"target_hours": 4}).status_code == 403
+    assert dept.patch("/stages/xray_scan", json={"target_minutes": 240}).status_code == 403
 
-    assert client.patch("/stages/xray_scan", json={"target_hours": 4}).status_code == 200
-    assert client.patch("/stages/xray_scan", json={"target_hours": 4}).status_code == 200
-    assert client.patch("/stages/xray_scan", json={"target_hours": None}).status_code == 200
+    assert client.patch("/stages/xray_scan", json={"target_minutes": 240}).status_code == 200
+    assert client.patch("/stages/xray_scan", json={"target_minutes": 240}).status_code == 200
+    assert client.patch("/stages/xray_scan", json={"target_minutes": None}).status_code == 200
 
     entries = list(
         session.scalars(
@@ -128,8 +132,8 @@ def test_only_admins_set_stage_targets_and_changes_are_audited(client, as_user, 
     )
     # Setting the same value again is not a change.
     assert [e.changes for e in entries] == [
-        {"target_hours": {"old": None, "new": 4}},
-        {"target_hours": {"old": 4, "new": None}},
+        {"target_minutes": {"old": 5, "new": 240}},
+        {"target_minutes": {"old": 240, "new": None}},
     ]
     admin = client.get("/auth/me").json()["username"]
     assert {e.username for e in entries} == {admin}

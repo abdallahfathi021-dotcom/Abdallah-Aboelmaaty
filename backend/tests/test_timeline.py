@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from tests.helpers import create_container, create_shipment, record, set_lane
+from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 HOUR = 3600
@@ -18,7 +18,8 @@ def test_timeline_of_a_red_lane_container_through_gate_out(client):
     path = [
         ("discharge_and_yard", 0, 20),
         ("physical_inspection", 24, 27),  # 4 h waiting before inspection
-        ("xray_scan", 28, 29),  # inspection comes before X-ray at Damietta
+        ("xray_queue", 28, 28.5),  # inspection comes before X-ray at Damietta
+        ("xray_scan", 28.5, 29),
         ("agency_review", 29, 53),
         ("valuation", 30, 34),  # in parallel with agency review
         ("duty_payment", 53, 54),
@@ -76,7 +77,7 @@ def test_timeline_shows_the_xray_endorsement_and_holds(client):
     for response in [
         record(client, number, "physical_inspection", "enter", at(0)),
         record(client, number, "physical_inspection", "exit", at(1)),
-        record(client, number, "xray_scan", "enter", at(2)),
+        start_scan(client, number, at(2)),
         record(client, number, "xray_scan", "exit", at(3), outcome="suspicion", **papers),
     ]:
         assert response.status_code == 201, response.text

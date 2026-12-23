@@ -70,7 +70,7 @@ class DueAlert:
     # When the alert became due: the deadline for a stage, the start of the
     # warning window for storage. Independent of when the job happened to run.
     opened_at: datetime
-    target_hours: int | None = None
+    target_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -142,7 +142,7 @@ def due_alerts(
 ) -> dict[AlertKey, DueAlert]:
     """Every alert that should be open at ``now``, keyed by container and stage.
 
-    ``targets`` maps stage codes to target hours; stages without a target are
+    ``targets`` maps stage codes to target minutes; stages without a target are
     left out and never raise an over-target alert. Containers that have left
     the port raise nothing.
     """
@@ -152,13 +152,13 @@ def due_alerts(
             continue
 
         for visit in build_visits(events):
-            hours = targets.get(visit.stage_code)
-            if not visit.is_open or hours is None:
+            minutes = targets.get(visit.stage_code)
+            if not visit.is_open or minutes is None:
                 continue
-            deadline = visit.entered_at + timedelta(hours=hours)
+            deadline = visit.entered_at + timedelta(minutes=minutes)
             if now > deadline:
                 key = AlertKey(AlertKind.STAGE_OVER_TARGET, container_id, visit.stage_code)
-                due[key] = DueAlert(key, visit.entered_at, deadline, deadline, hours)
+                due[key] = DueAlert(key, visit.entered_at, deadline, deadline, minutes)
 
         window = _storage_window(events, storage)
         if window is None:
@@ -262,8 +262,8 @@ def missed_alerts(
 def _missed_over_target(
     exit_: RecentExit, events: list[LoggedEvent], targets: Mapping[str, int]
 ) -> MissedAlert | None:
-    hours = targets.get(exit_.stage_code)
-    if hours is None:
+    minutes = targets.get(exit_.stage_code)
+    if minutes is None:
         return None
     visit = next(
         (
@@ -275,11 +275,11 @@ def _missed_over_target(
     )
     if visit is None or visit.exited_at is None:
         return None
-    deadline = visit.entered_at + timedelta(hours=hours)
+    deadline = visit.entered_at + timedelta(minutes=minutes)
     if visit.exited_at <= deadline:
         return None
     key = AlertKey(AlertKind.STAGE_OVER_TARGET, exit_.container_id, exit_.stage_code)
-    due = DueAlert(key, visit.entered_at, deadline, deadline, hours)
+    due = DueAlert(key, visit.entered_at, deadline, deadline, minutes)
     return MissedAlert(due, visit.exited_at, CloseReason.LEFT_STAGE)
 
 

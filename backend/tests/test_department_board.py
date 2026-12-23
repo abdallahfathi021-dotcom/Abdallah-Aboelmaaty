@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import update
 
 from app.models import Stage
-from tests.helpers import create_container, create_shipment, record, set_lane
+from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 # 1 March 2026, 10:00 at the port (Cairo, UTC+2).
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
@@ -39,7 +39,7 @@ def test_inspection_board_lists_containers_in_inspection_now(client):
     scanned = red_container(client)
     ok(record(client, scanned, "physical_inspection", "enter", at(-1)))
     ok(record(client, scanned, "physical_inspection", "exit", at(1)))
-    ok(record(client, scanned, "xray_scan", "enter", at(2)))
+    ok(start_scan(client, scanned, at(2)))
 
     result = board(client, "customs_inspection")
     assert result["department"]["code"] == "customs_inspection"
@@ -58,7 +58,8 @@ def test_inspection_board_lists_containers_in_inspection_now(client):
 
     xray = board(client, "customs_xray")
     assert [c["container_number"] for c in xray["containers"]] == [scanned]
-    assert xray["stages"][0]["entered_on_day"] == 1
+    assert [s["stage_code"] for s in xray["stages"]] == ["xray_queue", "xray_scan"]
+    assert xray["stages"][1]["entered_on_day"] == 1
 
 
 def test_containers_are_sorted_longest_wait_first(client):
@@ -132,7 +133,7 @@ def test_day_defaults_to_today_at_the_port(client):
 
 
 def test_over_target_once_the_stage_has_a_target(client, session):
-    session.execute(update(Stage).where(Stage.code == "valuation").values(target_hours=2))
+    session.execute(update(Stage).where(Stage.code == "valuation").values(target_minutes=120))
     late = create_container(client)["number"]
     on_time = create_container(client)["number"]
     now = datetime.now(UTC)
@@ -142,7 +143,7 @@ def test_over_target_once_the_stage_has_a_target(client, session):
     result = client.get("/departments/customs_valuation/containers").json()
     flags = {c["container_number"]: c["over_target"] for c in result["containers"]}
     assert flags == {late: True, on_time: False}
-    assert result["stages"][0]["target_hours"] == 2
+    assert result["stages"][0]["target_minutes"] == 120
 
 
 def test_containers_that_left_the_port_are_not_listed(client):
@@ -169,3 +170,27 @@ def test_limit_shortens_the_list_but_not_the_total(client):
 def test_unknown_department_is_404(client):
     response = client.get("/departments/no_such_department/containers")
     assert response.status_code == 404
+
+
+def test_xray_board_shows_queue_and_scan_separately(client):
+    def inspected() -> str:
+        number = red_container(client)
+        ok(record(client, number, "physical_inspection", "enter", at(-1)))
+        ok(record(client, number, "physical_inspection", "exit", at(0)))
+        return number
+
+    queued, scanning = inspected(), inspected()
+    ok(record(client, queued, "xray_queue", "enter", at(1)))
+    ok(start_scan(client, scanning, at(2), queued_at=at(1)))
+
+    result = board(client, "customs_xray")
+    queue, scan = result["stages"]
+    assert (queue["stage_code"], queue["target_minutes"]) == ("xray_queue", None)
+    assert (queue["in_stage_now"], queue["entered_on_day"], queue["left_on_day"]) == (1, 2, 1)
+    assert (scan["stage_code"], scan["target_minutes"]) == ("xray_scan", 5)
+    assert (scan["in_stage_now"], scan["entered_on_day"], scan["left_on_day"]) == (1, 1, 0)
+
+    rows = {c["container_number"]: c for c in result["containers"]}
+    # A long wait in the queue is not held against the 5-minute scan target.
+    assert (rows[queued]["stage_code"], rows[queued]["over_target"]) == ("xray_queue", None)
+    assert (rows[scanning]["stage_code"], rows[scanning]["over_target"]) == ("xray_scan", True)

@@ -15,7 +15,7 @@ from app.alerts import StoragePolicy
 from app.mailer import MailRefused, MailRetry, MailUnknown
 from app.models import AlertDelivery
 from app.notify import deliver_pending
-from tests.helpers import create_container, create_shipment, record, set_lane
+from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 H = timedelta(hours=1)
@@ -79,7 +79,7 @@ def red_container(client) -> str:
 def slow_inspection(client) -> str:
     """A container that entered physical inspection at T0, with a 4 hour target."""
     number = red_container(client)
-    client.patch("/stages/physical_inspection", json={"target_hours": 4})
+    client.patch("/stages/physical_inspection", json={"target_minutes": 240})
     assert record(client, number, "physical_inspection", "enter", T0).is_success
     return number
 
@@ -125,10 +125,10 @@ def test_new_alert_is_emailed_once_to_the_department_and_its_supervisor(
 def test_inspection_then_xray_go_to_their_own_units(client, session, mailer, deliver):
     set_contacts(client, "customs_inspection", alert_email="inspection@example.com")
     set_contacts(client, "customs_xray", alert_email="xray@example.com")
-    client.patch("/stages/xray_scan", json={"target_hours": 1})
+    client.patch("/stages/xray_scan", json={"target_minutes": 60})
     number = slow_inspection(client)
     record(client, number, "physical_inspection", "exit", T0 + H)
-    record(client, number, "xray_scan", "enter", T0 + 2 * H)
+    start_scan(client, number, T0 + 2 * H)
     run_check(session, T0 + 4 * H, None, email=True)
     deliver(T0 + 4 * H)
     assert mailer.to == ["xray@example.com"]
@@ -159,7 +159,7 @@ def test_free_storage_alert_also_goes_to_broker_and_importer(client, session, ma
         contact = {"name": f"Test {role}", "email": f"{role}@example.com"}
         client.put(f"/shipments/{shipment['id']}/contacts/{role}", json=contact)
     number = create_container(client, shipment_id=shipment["id"])["number"]
-    client.patch("/stages/discharge_and_yard", json={"target_hours": 10})
+    client.patch("/stages/discharge_and_yard", json={"target_minutes": 600})
     record(client, number, "discharge_and_yard", "enter", T0)
 
     # The terminal's own stage target is not the broker's business.

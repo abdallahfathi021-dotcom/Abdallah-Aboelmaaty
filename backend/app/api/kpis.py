@@ -112,7 +112,7 @@ def build_kpi_report(
     )
 
     # Containers over target right now: only the stages that have a target.
-    targets = {s.code: s.target_hours for s in stages if s.target_hours is not None}
+    targets = {s.code: s.target_minutes for s in stages if s.target_minutes is not None}
     current = (
         _events_by_container(session, _event_rows().where(Stage.code.in_(targets)))
         if targets
@@ -171,7 +171,7 @@ def build_kpi_report(
                 stage_name=s.name,
                 stage_name_ar=s.name_ar,
                 department_code=s.department.code,
-                target_hours=s.target_hours,
+                target_minutes=s.target_minutes,
                 visits=_summary_out(report.stages[s.code]),
                 over_target_now=over_by_stage[s.code],
             )
@@ -218,7 +218,8 @@ def release_times(
 
 
 def _hours(seconds: int | None) -> str:
-    return "" if seconds is None else f"{seconds / 3600:.2f}"
+    # Three decimals (3.6 s), so a scan of a few minutes is not rounded away.
+    return "" if seconds is None else f"{seconds / 3600:.3f}"
 
 
 @router.get(

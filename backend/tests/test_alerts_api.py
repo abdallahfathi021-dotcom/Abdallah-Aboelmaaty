@@ -15,7 +15,7 @@ def setup_alerts(client, session) -> tuple[str, str]:
     set_lane(client, shipment["id"], "red")
     inspected = create_container(client, shipment_id=shipment["id"])["number"]
     stored = create_container(client)["number"]
-    client.patch("/stages/physical_inspection", json={"target_hours": 4})
+    client.patch("/stages/physical_inspection", json={"target_minutes": 240})
     record(client, inspected, "physical_inspection", "enter", T0)
     record(client, stored, "discharge_and_yard", "enter", T0)
     run_check(session, T0 + 2 * D + H, StoragePolicy(free_days=3, warning_days=1))
@@ -33,7 +33,7 @@ def test_lists_open_alerts_oldest_first(client, session):
     assert first["status"] == "open"
     assert first["stage_code"] == "physical_inspection"
     assert first["department_code"] == "customs_inspection"
-    assert first["target_hours"] == 4
+    assert first["target_minutes"] == 240
     assert first["closed_at"] is None
 
 
