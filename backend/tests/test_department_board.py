@@ -58,7 +58,8 @@ def test_inspection_board_lists_containers_in_inspection_now(client):
 
     xray = board(client, "customs_xray")
     assert [c["container_number"] for c in xray["containers"]] == [scanned]
-    assert xray["stages"][0]["entered_on_day"] == 1
+    assert [s["stage_code"] for s in xray["stages"]] == ["xray_queue", "xray_scan"]
+    assert xray["stages"][1]["entered_on_day"] == 1
 
 
 def test_containers_are_sorted_longest_wait_first(client):

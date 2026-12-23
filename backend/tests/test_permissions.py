@@ -128,7 +128,7 @@ def test_only_admins_set_stage_targets_and_changes_are_audited(client, as_user, 
     )
     # Setting the same value again is not a change.
     assert [e.changes for e in entries] == [
-        {"target_minutes": {"old": None, "new": 240}},
+        {"target_minutes": {"old": 5, "new": 240}},
         {"target_minutes": {"old": 240, "new": None}},
     ]
     admin = client.get("/auth/me").json()["username"]

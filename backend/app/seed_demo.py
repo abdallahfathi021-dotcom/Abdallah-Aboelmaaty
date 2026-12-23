@@ -34,6 +34,7 @@ from app.models import (
     StageEvent,
     XrayEndorsement,
 )
+from app.transitions import XRAY_QUEUE_STAGE
 
 OWNER_CODES = ["ZZZU", "ZZYU", "ZZXU"]  # not real owner codes
 VESSELS = ["MV Demo Star", "MV Sample Bay", "MV Test Horizon"]
@@ -46,7 +47,8 @@ DEMO_HOURS = {
     "discharge_and_yard": (4, 36),
     "classification_and_lane": (1, 12),
     "physical_inspection": (2, 24),
-    "xray_scan": (1, 8),
+    "xray_queue": (0.5, 8),
+    "xray_scan": (0.03, 0.15),  # 2 to 9 minutes, so some go over the 5-minute target
     "agency_review": (12, 96),
     "valuation": (2, 24),
     "duty_payment": (1, 12),
@@ -151,7 +153,8 @@ def seed(
                 if outcome is XrayEndorsement.SUSPICION:
                     hold = _demo_hold(container, stage, exit_event, rng)
                     session.add(hold)
-                clock += timedelta(hours=rng.uniform(0, 8))  # waiting before the next stage
+                if stage.code != XRAY_QUEUE_STAGE:  # the scan starts as the queue ends
+                    clock += timedelta(hours=rng.uniform(0, 8))  # waiting before the next stage
             created += 1
     session.commit()
     return created

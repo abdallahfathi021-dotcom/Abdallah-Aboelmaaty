@@ -13,6 +13,7 @@ from app.models import EventType, Lane, XrayEndorsement
 
 FINAL_STAGE = "gate_out"
 INSPECTION_STAGE = "physical_inspection"
+XRAY_QUEUE_STAGE = "xray_queue"
 XRAY_STAGE = "xray_scan"
 RELEASE_STAGE = "customs_release"
 # Clocks in different departments drift; allow a little time in the future.

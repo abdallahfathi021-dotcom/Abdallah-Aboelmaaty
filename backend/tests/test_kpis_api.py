@@ -77,7 +77,7 @@ def test_empty_period(client):
         "pre_registration",
         "pre_arrival_declaration",
     ]
-    assert len(result["stages"]) == 13
+    assert len(result["stages"]) == 14
     assert result["lanes"] == []
 
 
