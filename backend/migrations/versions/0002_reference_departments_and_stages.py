@@ -7,6 +7,8 @@ where physical inspection comes before the X-ray scan.
 Target hours are left empty on purpose: they are set per port once real
 measurements exist (see the alerts milestone).
 
+Downgrading deletes every stage event along with the stages.
+
 Revision ID: 0002
 Revises: 0001
 Create Date: 2026-12-09
@@ -103,5 +105,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Stage events mean nothing without their stage, and would block its
+    # deletion (issue #16). Containers, shipments and declarations are kept.
+    op.execute("DELETE FROM stage_events")
     op.execute("DELETE FROM stages")
     op.execute("DELETE FROM departments")

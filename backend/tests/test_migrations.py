@@ -147,3 +147,24 @@ def test_downgrade_joins_queue_and_scan_into_one_visit(migrate):
         text("SELECT s.code, a.closed_at IS NULL FROM alerts a JOIN stages s ON s.id = a.stage_id")
     )
     assert [tuple(row) for row in alerts] == [("xray_scan", False)] * 2
+
+
+def count(connection, table: str) -> int:
+    return connection.scalar(text(f"SELECT count(*) FROM {table}"))
+
+
+def test_removing_the_stages_removes_their_events_but_keeps_containers(migrate):
+    connection, upgrade, downgrade = migrate
+    reference = stage_order(connection)
+    downgrade("0002")
+    inspected = [("physical_inspection", "enter", 0), ("physical_inspection", "exit", 90)]
+    add_container(connection, "ZZZU9000001", [*inspected, ("xray_scan", "enter", 120)])
+
+    downgrade("0001")
+    assert count(connection, "stages") == count(connection, "departments") == 0
+    assert count(connection, "stage_events") == 0
+    assert count(connection, "containers") == 1
+
+    upgrade("head")
+    assert stage_order(connection) == reference
+    assert count(connection, "containers") == 1
