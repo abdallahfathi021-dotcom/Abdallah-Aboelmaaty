@@ -4,11 +4,22 @@ Each test migrates inside a transaction that is rolled back, so the schema the
 other tests use is left alone.
 """
 
+import random
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from alembic import command
-from sqlalchemy import text
+from sqlalchemy import inspect, text, update
+from sqlalchemy.orm import Session
 
-from tests.conftest import _alembic_config
+from app.alert_job import run_check
+from app.alerts import StoragePolicy
+from app.auth import issue_token
+from app.db import Base
+from app.models import Department, UserRole
+from app.seed_demo import seed
+from app.users import create_user
+from tests.conftest import TEST_PASSWORD, _alembic_config
 
 
 @pytest.fixture
@@ -147,3 +158,59 @@ def test_downgrade_joins_queue_and_scan_into_one_visit(migrate):
         text("SELECT s.code, a.closed_at IS NULL FROM alerts a JOIN stages s ON s.id = a.stage_id")
     )
     assert [tuple(row) for row in alerts] == [("xray_scan", False)] * 2
+
+
+def count(connection, table: str) -> int:
+    return connection.scalar(text(f"SELECT count(*) FROM {table}"))
+
+
+def test_removing_the_stages_removes_their_events_but_keeps_containers(migrate):
+    connection, upgrade, downgrade = migrate
+    reference = stage_order(connection)
+    downgrade("0002")
+    inspected = [("physical_inspection", "enter", 0), ("physical_inspection", "exit", 90)]
+    add_container(connection, "ZZZU9000001", [*inspected, ("xray_scan", "enter", 120)])
+
+    downgrade("0001")
+    assert count(connection, "stages") == count(connection, "departments") == 0
+    assert count(connection, "stage_events") == 0
+    assert count(connection, "containers") == 1
+
+    upgrade("head")
+    assert stage_order(connection) == reference
+    assert count(connection, "containers") == 1
+
+
+def fill_every_table(connection) -> None:
+    """Synthetic data in every table, as a database in use would have."""
+    now = datetime(2026, 3, 1, 8, tzinfo=UTC)
+    with Session(bind=connection, join_transaction_mode="create_savepoint") as session:
+        user = create_user(
+            session,
+            username="test-migrations",
+            password=TEST_PASSWORD,
+            role=UserRole.DEPARTMENT,
+            department_code="customs_xray",
+            actor=None,
+        )
+        issue_token(session, user, timedelta(hours=1))
+        session.execute(update(Department).values(alert_email="department@example.com"))
+        seed(session, 150, random.Random(11), now)  # enough for an X-ray suspicion
+        run_check(session, now, StoragePolicy(free_days=3, warning_days=1), email=True)
+
+
+def test_database_in_use_can_be_downgraded_to_base_and_upgraded_again(migrate):
+    connection, upgrade, downgrade = migrate
+    reference = stage_order(connection)
+    fill_every_table(connection)
+    # A new table must be filled above too, or its downgrade is not tested.
+    empty = [table for table in Base.metadata.tables if count(connection, table) == 0]
+    assert empty == []
+
+    downgrade("base")
+    assert inspect(connection).get_table_names() == ["alembic_version"]
+    assert inspect(connection).get_enums() == []
+
+    upgrade("head")
+    assert stage_order(connection) == reference
+    assert count(connection, "containers") == 0

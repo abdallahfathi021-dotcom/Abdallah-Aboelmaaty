@@ -84,6 +84,14 @@ uvicorn app.main:app --reload
 
 The interactive API docs are then at http://localhost:8000/docs.
 
+### Downgrading the database
+
+`alembic downgrade <revision>` also works on a database with data in it, but **it deletes data, and upgrading again does not bring it back**. Take a backup first (`pg_dump`) if the data matters.
+
+- Downgrading past the migration that added a table or column deletes what is in it: past `0010` the email deliveries, past `0009` the contacts, past `0008` the log of alert checks, past `0007` the holds, past `0005` the users, logins and audit log, and past `0004` the alerts.
+- Downgrading past `0012` joins the X-ray queue and scan into one visit again, and past `0011` rounds targets up to whole hours.
+- Downgrading past `0002` removes the reference stages, and with them **every stage event**. Containers, shipments and declarations stay until `alembic downgrade base`, which removes everything.
+
 ### Frontend
 
 Requirements: Node.js 22.12 or newer. With the API running on port 8000:
