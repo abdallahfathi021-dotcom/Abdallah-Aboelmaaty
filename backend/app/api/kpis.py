@@ -12,18 +12,9 @@ from sqlalchemy.orm import Session, selectinload
 from app.api.deps import SessionDep, require_role
 from app.boards import day_bounds
 from app.config import get_settings
-from app.kpis import ContainerHistory, Summary, build_report, over_target_now
-from app.lanes import container_lane
-from app.models import (
-    Container,
-    Department,
-    EventType,
-    Lane,
-    Shipment,
-    Stage,
-    StageEvent,
-    UserRole,
-)
+from app.kpi_queries import Period, over_target_counts, release_report
+from app.kpis import Summary
+from app.models import Department, Lane, Stage, UserRole
 from app.schemas import (
     KpiDepartmentOut,
     KpiLaneOut,
@@ -31,7 +22,6 @@ from app.schemas import (
     KpiStageOut,
     KpiSummaryOut,
 )
-from app.transitions import LoggedEvent
 
 # The reports are for supervisors (and admins).
 router = APIRouter(
@@ -61,19 +51,6 @@ def _summary_out(summary: Summary) -> KpiSummaryOut:
     )
 
 
-def _events_by_container(session: Session, query) -> dict[int, list[LoggedEvent]]:
-    events: dict[int, list[LoggedEvent]] = defaultdict(list)
-    for container_id, stage_code, event_type, occurred_at in session.execute(query):
-        events[container_id].append(LoggedEvent(stage_code, event_type, occurred_at))
-    return events
-
-
-def _event_rows():
-    return select(
-        StageEvent.container_id, Stage.code, StageEvent.event_type, StageEvent.occurred_at
-    ).join(Stage, StageEvent.stage_id == Stage.id)
-
-
 def build_kpi_report(
     session: Session, start: date | None, end: date | None, lane: Lane | None
 ) -> KpiReportOut:
@@ -98,62 +75,11 @@ def build_kpi_report(
     )
     departments = list(session.scalars(select(Department).order_by(Department.id)))
 
-    # Every KPI ends with an exit event, so only containers with an exit in
-    # the period are measured. Their whole history is loaded, because a
-    # measure can start long before the period does.
-    in_period = (
-        select(StageEvent.container_id)
-        .where(StageEvent.event_type == EventType.EXIT)
-        .where(StageEvent.occurred_at >= period_start, StageEvent.occurred_at < period_end)
-        .distinct()
-    )
-    measured = _events_by_container(
-        session, _event_rows().where(StageEvent.container_id.in_(in_period))
-    )
-
-    # Containers over target right now: only the stages that have a target.
-    targets = {s.code: s.target_minutes for s in stages if s.target_minutes is not None}
-    current = (
-        _events_by_container(session, _event_rows().where(Stage.code.in_(targets)))
-        if targets
-        else {}
-    )
-
-    containers = {
-        c.id: c
-        for c in session.scalars(
-            select(Container)
-            .where(Container.id.in_(set(measured) | set(current)))
-            .options(selectinload(Container.shipment).selectinload(Shipment.declarations))
-        )
-    }
-    lanes = {cid: container_lane(c) for cid, c in containers.items()}
-    if lane is not None:
-        measured = {cid: evs for cid, evs in measured.items() if lanes[cid] is lane}
-        current = {cid: evs for cid, evs in current.items() if lanes[cid] is lane}
-
-    def lodged_at(container: Container) -> datetime | None:
-        if container.shipment is None:
-            return None
-        times = [d.lodged_at for d in container.shipment.declarations if d.lodged_at]
-        return min(times, default=None)
-
-    report = build_report(
-        [
-            ContainerHistory(cid, lanes[cid], lodged_at(containers[cid]), evs)
-            for cid, evs in measured.items()
-        ],
-        start=period_start,
-        end=period_end,
-        stage_departments={s.code: s.department.code for s in stages},
-    )
-    over = over_target_now(current.items(), targets, now)
-    over_by_stage = dict.fromkeys((s.code for s in stages), 0)
-    for item in over:
-        over_by_stage[item.stage_code] += 1
+    report = release_report(session, Period(period_start, period_end, lane), stages)
+    over_by_stage = over_target_counts(session, stages, now, lane)
     over_by_department: dict[str, int] = defaultdict(int)
     for s in stages:
-        over_by_department[s.department.code] += over_by_stage[s.code]
+        over_by_department[s.department.code] += over_by_stage.get(s.code, 0)
 
     return KpiReportOut(
         start=start,
@@ -173,7 +99,7 @@ def build_kpi_report(
                 department_code=s.department.code,
                 target_minutes=s.target_minutes,
                 visits=_summary_out(report.stages[s.code]),
-                over_target_now=over_by_stage[s.code],
+                over_target_now=over_by_stage.get(s.code, 0),
             )
             for s in stages
         ],
@@ -196,7 +122,7 @@ def build_kpi_report(
             )
             for k in report.lanes
         ],
-        over_target_now=len(over),
+        over_target_now=sum(over_by_stage.values()),
     )
 
 

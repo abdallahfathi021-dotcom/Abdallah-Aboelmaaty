@@ -1,4 +1,4 @@
-from sqlalchemy import ColumnElement, and_, select
+from sqlalchemy import ColumnElement, and_, case, func, literal, select
 
 from app.models import Container, Declaration, Lane
 
@@ -35,3 +35,19 @@ def has_lane(shipment_id: ColumnElement[int], lane: Lane) -> ColumnElement[bool]
     if not stricter:
         return any_declaration([lane])
     return and_(any_declaration([lane]), ~any_declaration(stricter))
+
+
+def governing_lane() -> ColumnElement[Lane | None]:
+    """SQL aggregate: the lane that governs a group of ``Declaration`` rows.
+
+    For queries grouped by shipment that need the lane itself, by the same
+    rule as :func:`container_lane`. NULL when no declaration has a lane yet.
+    """
+    lane_type = Declaration.lane.type
+    return case(
+        *(
+            (func.bool_or(Declaration.lane == lane), literal(lane, lane_type))
+            for lane in _STRICTNESS
+        ),
+        else_=None,
+    )
