@@ -24,7 +24,9 @@ Measurement points, using the stages of the Damietta study:
 Percentiles use linear interpolation between the closest ranks, the same
 as PostgreSQL's ``percentile_cont`` and the default of most spreadsheets.
 
-Everything here is pure, so it can be tested without a database.
+Everything here is pure, so it can be tested without a database. It is the
+definition of the measures; the API computes the same report in SQL
+(``app.kpi_queries``), which the tests compare with this one.
 """
 
 from collections.abc import Iterable, Sequence
@@ -158,7 +160,7 @@ class Report:
     lanes: list[LaneKpi]
 
 
-_LANE_ORDER = [Lane.GREEN, Lane.BLUE, Lane.YELLOW, Lane.RED, None]
+LANE_ORDER = [Lane.GREEN, Lane.BLUE, Lane.YELLOW, Lane.RED, None]
 
 
 def build_report(
@@ -224,7 +226,7 @@ def build_report(
             lane_containers[lane] / gated_out,
             Summary.of(by_lane[lane]),
         )
-        for lane in _LANE_ORDER
+        for lane in LANE_ORDER
         if lane in lane_containers
     ]
 
