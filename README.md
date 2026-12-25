@@ -36,7 +36,8 @@ backend/
                         in alert_checks
     notify.py           emails new alerts, at most once each
     mailer.py           SMTP connection and failure types
-    kpis.py             release-time KPIs: median and 90th percentile
+    kpis.py             release-time KPIs: what each measure means, in Python
+    kpi_queries.py      the same KPIs computed in SQL, used by the API
     container_number.py ISO 6346 container number validation
     auth.py             password hashing and login tokens
     users.py            creating and changing user accounts (audited)
@@ -45,7 +46,8 @@ backend/
     seed_demo.py        synthetic demo data loader
     api/                HTTP endpoints
   migrations/           Alembic migrations (schema and reference stages)
-  scripts/              benchmark of the department board on synthetic data
+  scripts/              benchmarks of the department board and KPI report on
+                        synthetic data
   tests/                pytest suite, runs against PostgreSQL
 frontend/               React + TypeScript web app (Vite)
   src/pages/            container search, timeline, department views
@@ -338,6 +340,22 @@ Physical inspection, the X-ray queue and the X-ray scan are separate stages, so 
 curl -OJ -H "Authorization: Bearer $TOKEN" \
   'localhost:8000/kpis/release-times.csv?start=2026-03-01&end=2026-03-07'
 ```
+
+The report is computed in SQL (`app/kpi_queries.py`), so container histories are never loaded into the API process. `app/kpis.py` keeps the definition of every measure as plain Python, and the tests check that both give exactly the same report on random synthetic paths. Change a measure in both. To time the report on synthetic data, use a benchmark database like the one for the department board:
+
+```bash
+DATABASE_URL=postgresql+psycopg://tracking:tracking@localhost:5432/tracking_bench \
+  python scripts/bench_kpis.py --containers 50000 --history-days 365
+```
+
+In a development container with 50,000 synthetic containers spread over a year (about 1.1 million stage events), all lanes together:
+
+| Period | Loading histories (before) | SQL (now) |
+| --- | --- | --- |
+| 7 days | 1.6 s | 0.15 to 0.3 s |
+| 30 days | 2.3 s | 0.5 s |
+| 90 days | 4.8 s | 1.5 s |
+| 366 days | 12.7 s | 4.4 s |
 
 ## Data
 
