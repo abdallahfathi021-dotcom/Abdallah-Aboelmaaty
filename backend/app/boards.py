@@ -81,8 +81,11 @@ def _filtered(query: Select, board: BoardFilter) -> Select:
     return query
 
 
-def _open_visits_subquery(board: BoardFilter):
-    # An enter event with no later event for the same container and stage.
+def open_visits(board: BoardFilter):
+    """Subquery of the open visits: container_id, stage_id and entered_at.
+
+    An enter event with no later event for the same container and stage.
+    """
     later = aliased(StageEvent)
     has_later_event = (
         select(later.id)
@@ -119,11 +122,11 @@ def department_board(
     # department's stages right now, and the total and per-stage counts need
     # them all. Sorting and limiting here also keeps PostgreSQL from choosing
     # a plan that walks the whole event history in time order to fill a LIMIT.
-    open_visits = _open_visits_subquery(board)
+    visits = open_visits(board)
     every_visit = sorted(
         (
             OpenVisit(container_id, stage_id, entered_at)
-            for container_id, stage_id, entered_at in session.execute(select(open_visits))
+            for container_id, stage_id, entered_at in session.execute(select(visits))
         ),
         key=lambda v: (v.entered_at, v.container_id, v.stage_id),
     )
