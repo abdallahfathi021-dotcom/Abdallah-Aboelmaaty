@@ -74,3 +74,19 @@ def require_hold_closer(user: CurrentUser) -> User:
 
 
 HoldCloser = Annotated[User, Depends(require_hold_closer)]
+
+
+AGENCY_DEPARTMENT = "regulatory_agencies"
+
+
+def require_agency_recorder(user: CurrentUser) -> User:
+    """The agencies share one department, which records for all of them."""
+    if user.role is UserRole.ADMIN or user.department_code == AGENCY_DEPARTMENT:
+        return user
+    raise HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        "agency samples and decisions are recorded by the regulatory agencies, or by an admin",
+    )
+
+
+AgencyRecorder = Annotated[User, Depends(require_agency_recorder)]

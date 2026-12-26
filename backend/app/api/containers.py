@@ -6,12 +6,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app import container_number
+from app.agency_reviews import container_reviews, release_blocker
 from app.api.deps import RecorderUser, SessionDep
 from app.dwell import StageVisit, build_timeline
 from app.holds import has_open_hold, open_suspicion_hold
 from app.lanes import container_lane
 from app.models import Container, EventType, Hold, Shipment, Stage, StageEvent, UserRole
 from app.schemas import (
+    AgencyReviewOut,
     ContainerCreate,
     ContainerOut,
     HoldOut,
@@ -119,6 +121,7 @@ def record_stage_event(
             lane=container_lane(container),
             now=datetime.now(UTC),
             has_open_hold=has_open_hold(session, container.id),
+            agency_blocker=release_blocker(container_reviews(session, container.id)),
         )
     except TransitionError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
@@ -240,5 +243,8 @@ def get_timeline(number: str, session: SessionDep) -> TimelineOut:
         xray_endorsement=endorsements[-1] if endorsements else None,
         return_inspection_pending=pending_return_inspection(events),
         holds=[HoldOut.model_validate(h) for h in holds],
+        agency_reviews=[
+            AgencyReviewOut.model_validate(r) for r in container_reviews(session, container.id)
+        ],
         as_of=timeline.now,
     )

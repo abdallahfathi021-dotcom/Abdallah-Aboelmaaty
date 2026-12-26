@@ -100,11 +100,14 @@ def validate_event(
     lane: Lane | None,
     now: datetime,
     has_open_hold: bool = False,
+    agency_blocker: str | None = None,
 ) -> None:
     """Raise ``TransitionError`` if ``new`` cannot follow ``history``.
 
     ``has_open_hold`` says whether the container has a hold that is not
     closed yet (an X-ray suspicion); release is refused while it does.
+    ``agency_blocker`` says why the regulatory agencies do not allow release
+    yet (:func:`app.agency_reviews.release_blocker`).
     """
     if new.occurred_at > now + MAX_CLOCK_SKEW:
         raise TransitionError("event time is in the future")
@@ -123,7 +126,7 @@ def validate_event(
             raise TransitionError("container is already in this stage")
         if red_lane_only and lane is not None and lane is not Lane.RED:
             raise TransitionError(f"stage applies to the red lane only, container is {lane}")
-        _check_order(history, new, has_open_hold=has_open_hold)
+        _check_order(history, new, has_open_hold=has_open_hold, agency_blocker=agency_blocker)
     else:
         if entered_at is None:
             raise TransitionError("container is not in this stage")
@@ -134,13 +137,20 @@ def validate_event(
             raise TransitionError(f"X-ray exit needs an endorsement as outcome: one of {allowed}")
 
 
-def _check_order(history: list[LoggedEvent], new: LoggedEvent, *, has_open_hold: bool) -> None:
+def _check_order(
+    history: list[LoggedEvent],
+    new: LoggedEvent,
+    *,
+    has_open_hold: bool,
+    agency_blocker: str | None,
+) -> None:
     """Damietta order: physical inspection, X-ray queue, X-ray scan, release.
 
     Inspection always starts before X-ray (a sample is taken first). After an
     X-ray endorsement of densities or suspicion the container returns to
     inspection, and release waits until that return visit is finished and,
-    for a suspicion, until the hold is closed.
+    for a suspicion, until the hold is closed. It also waits for every
+    regulatory agency that drew a sample.
     """
     if new.stage_code in (XRAY_QUEUE_STAGE, XRAY_STAGE):
         inspected = any(
@@ -164,6 +174,8 @@ def _check_order(history: list[LoggedEvent], new: LoggedEvent, *, has_open_hold:
             )
         if has_open_hold:
             raise TransitionError("container has an open hold (X-ray suspicion)")
+        if agency_blocker is not None:
+            raise TransitionError(agency_blocker)
 
 
 def _check_queue_entry(history: list[LoggedEvent], new: LoggedEvent) -> None:

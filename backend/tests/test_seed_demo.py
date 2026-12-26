@@ -3,8 +3,9 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 
+from app.agency_reviews import release_blocker
 from app.dwell import build_timeline
-from app.models import Container, Hold, ShipmentContact, StageEvent
+from app.models import AgencyReview, Container, Hold, ShipmentContact, StageEvent
 from app.seed_demo import seed
 from app.transitions import LoggedEvent, validate_event
 
@@ -64,6 +65,26 @@ def test_demo_data_has_returns_to_inspection_and_suspicion_holds(session):
         assert hold.raised_by_event.outcome == "suspicion"
         if hold.closed_at is not None:
             assert hold.movement_officer and hold.committee_members
+
+
+def test_demo_agency_reviews_fit_the_agency_stage(session):
+    now = datetime.now(UTC)
+    seed(session, 150, random.Random(11), now)
+    by_container: dict[int, list[AgencyReview]] = {}
+    for review in session.scalars(select(AgencyReview).order_by(AgencyReview.sampled_at)):
+        by_container.setdefault(review.container_id, []).append(review)
+    assert any(len(reviews) > 1 for reviews in by_container.values())
+    assert any(r.is_pending for reviews in by_container.values() for r in reviews)
+    for container_id, reviews in by_container.items():
+        visit = [
+            e
+            for e in session.get(Container, container_id).events
+            if e.stage.code == "agency_review"
+        ]
+        assert all(r.sampled_at >= visit[0].occurred_at for r in reviews)
+        if len(visit) == 2:  # finished: the slowest agency decided as the visit ended
+            assert release_blocker(reviews) is None
+            assert max(r.decided_at for r in reviews) == visit[1].occurred_at
 
 
 def test_demo_contacts_can_never_receive_email(session):

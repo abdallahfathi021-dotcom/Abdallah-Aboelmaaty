@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 
 from app.api import (
+    agency_reviews,
     alerts,
     auth,
     boards,
@@ -24,6 +25,7 @@ def create_app() -> FastAPI:
     app.include_router(shipments.router)
     app.include_router(containers.router)
     app.include_router(holds.router)
+    app.include_router(agency_reviews.router)
     app.include_router(boards.router)
     app.include_router(alerts.router)
     app.include_router(kpis.router)
