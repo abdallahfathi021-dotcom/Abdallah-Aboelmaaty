@@ -60,6 +60,13 @@ class HoldReason(enum.StrEnum):
     XRAY_SUSPICION = "xray_suspicion"
 
 
+class AgencyDecision(enum.StrEnum):
+    """What a regulatory agency decides about the goods it sampled."""
+
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
 class UserRole(enum.StrEnum):
     """What a user account may do."""
 
@@ -438,6 +445,85 @@ class Hold(Base):
     @property
     def closed_by_username(self) -> str | None:
         return self.closed_by.username if self.closed_by else None
+
+
+class Agency(Base):
+    """A regulatory agency that can sample a container and accept or reject it.
+
+    All of them work in the ``agency_review`` stage, at the same time. Which
+    ones a container needs depends on the goods.
+    """
+
+    __tablename__ = "agencies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    name_ar: Mapped[str] = mapped_column(String(200))
+
+
+class AgencyReview(Base):
+    """One agency's review of a container, from its sample to its decision.
+
+    Reviews of different agencies run in parallel. An agency has at most one
+    pending review per container; it can sample again after a decision, and
+    its latest decision is the one that counts.
+    """
+
+    __tablename__ = "agency_reviews"
+    __table_args__ = (
+        CheckConstraint("(decided_at IS NULL) = (decision IS NULL)", name="decided_with_decision"),
+        CheckConstraint(
+            "decided_at IS NULL OR decided_at >= sampled_at", name="decided_after_sampled"
+        ),
+        Index(
+            "uq_agency_reviews_pending",
+            "container_id",
+            "agency_id",
+            unique=True,
+            postgresql_where=text("decided_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    container_id: Mapped[int] = mapped_column(ForeignKey("containers.id"), index=True)
+    agency_id: Mapped[int] = mapped_column(ForeignKey("agencies.id"))
+    sampled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Indexed for the KPI report, which counts reviews by when they were decided.
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    decision: Mapped[AgencyDecision | None] = mapped_column(
+        _enum(AgencyDecision, "agency_decision")
+    )
+    notes: Mapped[str | None] = mapped_column(Text)
+    # The users who recorded the sample and the decision; empty for demo data.
+    sampled_by_id: Mapped[int | None] = mapped_column("sampled_by", ForeignKey("users.id"))
+    decided_by_id: Mapped[int | None] = mapped_column("decided_by", ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    container: Mapped[Container] = relationship()
+    agency: Mapped[Agency] = relationship()
+    sampled_by: Mapped["User | None"] = relationship(foreign_keys=[sampled_by_id])
+    decided_by: Mapped["User | None"] = relationship(foreign_keys=[decided_by_id])
+
+    @property
+    def is_pending(self) -> bool:
+        return self.decided_at is None
+
+    @property
+    def status(self) -> str:
+        return "pending" if self.decision is None else self.decision.value
+
+    @property
+    def container_number(self) -> str:
+        return self.container.number
+
+    @property
+    def sampled_by_username(self) -> str | None:
+        return self.sampled_by.username if self.sampled_by else None
+
+    @property
+    def decided_by_username(self) -> str | None:
+        return self.decided_by.username if self.decided_by else None
 
 
 class User(Base):
