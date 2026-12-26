@@ -31,6 +31,7 @@ backend/
     dwell.py            dwell and waiting time calculation
     boards.py           department dashboards: open visits and daily counts
     holds.py            holds on release (X-ray suspicion): opening and closing
+    agency_reviews.py   regulatory agencies: sample, decision, effect on release
     alerts.py           when a delay alert is due, opened and closed
     alert_job.py        periodic alert check (python -m app.alert_job), logged
                         in alert_checks
@@ -90,7 +91,7 @@ The interactive API docs are then at http://localhost:8000/docs.
 
 `alembic downgrade <revision>` also works on a database with data in it, but **it deletes data, and upgrading again does not bring it back**. Take a backup first (`pg_dump`) if the data matters.
 
-- Downgrading past the migration that added a table or column deletes what is in it: past `0010` the email deliveries, past `0009` the contacts, past `0008` the log of alert checks, past `0007` the holds, past `0005` the users, logins and audit log, and past `0004` the alerts.
+- Downgrading past the migration that added a table or column deletes what is in it: past `0013` the agency reviews, past `0010` the email deliveries, past `0009` the contacts, past `0008` the log of alert checks, past `0007` the holds, past `0005` the users, logins and audit log, and past `0004` the alerts.
 - Downgrading past `0012` joins the X-ray queue and scan into one visit again, and past `0011` rounds targets up to whole hours.
 - Downgrading past `0002` removes the reference stages, and with them **every stage event**. Containers, shipments and declarations stay until `alembic downgrade base`, which removes everything.
 
@@ -107,7 +108,7 @@ npm run dev
 Open http://localhost:5173. The dev server forwards `/api/...` to the backend, so the backend needs no CORS setup; point it elsewhere with `API_URL=http://host:port npm run dev`.
 
 - **Find a container** (`/`): type a container number; it is checked (ISO 6346 check digit) before the API is called.
-- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 14 stages in the port's order with the time spent in each visit. Physical inspection and X-ray show as "not needed" for lanes other than red.
+- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 14 stages in the port's order with the time spent in each visit. Physical inspection and X-ray show as "not needed" for lanes other than red. The regulatory agencies that sampled the container are listed with each one's decision and time.
 - **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for a user who may see them; until the web app has a login page (issue #23) it shows a note there instead.
 - **Arabic and English**: the button at the top switches language and direction (right to left in Arabic), and the choice is remembered in the browser. Stage and department names come from the API in both languages. Times are shown in the port's time zone (`VITE_PORT_TIMEZONE`, default `Africa/Cairo`), with Latin digits in both languages.
 
@@ -152,13 +153,17 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | PATCH | `/declarations/{id}/lane` | Record the risk lane: green, blue, yellow or red |
 | POST, GET | `/containers`, `/containers/{number}` | Register a container (ISO 6346 number) |
 | POST, GET | `/containers/{number}/events` | Record or list stage enter/exit events |
-| GET | `/containers/{number}/timeline` | Current stage, dwell per stage, waiting and elapsed time, X-ray endorsement and holds |
+| GET | `/containers/{number}/timeline` | Current stage, dwell per stage, waiting and elapsed time, X-ray endorsement, holds and agency reviews |
 | GET | `/containers/{number}/holds`, `/holds` | A container's holds, or open (or closed, or all) holds across containers |
 | POST | `/holds/{id}/close` | Lift a hold with the movement officer's and committee's signatures |
+| GET | `/agencies` | Reference data: the regulatory agencies |
+| GET, POST | `/containers/{number}/agency-reviews` | A container's agency reviews, or record that an agency drew its sample |
+| POST | `/agency-reviews/{id}/decision` | Record the agency's decision: accepted or rejected |
+| GET | `/agency-reviews` | Pending (or decided, or all) reviews across containers, by agency |
 | GET | `/departments/{code}/containers` | Department dashboard: containers in its stages now, oldest first, and counts per stage |
 | GET | `/alerts` | Delay alerts, filtered by department, status and kind |
 | GET | `/alerts/summary` | How many alerts are open now, in total and per kind |
-| GET | `/kpis/release-times`, `/kpis/release-times.csv` | Release-time KPIs for a date range, by stage, department and lane |
+| GET | `/kpis/release-times`, `/kpis/release-times.csv` | Release-time KPIs for a date range, by stage, department, regulatory agency and lane |
 
 Example: an X-ray unit user signs in and records that a container is waiting for the scanner.
 
@@ -202,6 +207,27 @@ The timeline shows the endorsement of each scan, marks an inspection visit that 
 #### Upgrading from a single X-ray stage
 
 Migration `0012` splits the old `xray_scan` stage. Containers in it at that moment move to `xray_queue` with the same entry time, since a scan lasts only minutes. Finished X-ray visits stay on `xray_scan` and still hold queue and scan together, because the start of the scan was never recorded, so X-ray scan KPIs for periods before the upgrade are too high. A target that was set on `xray_scan` is replaced by the 5 minutes and kept in the audit log. Run `python -m app.alert_job` once just before upgrading, so that the first check afterwards does not hold old visits to the new target.
+
+### Regulatory agencies
+
+Several agencies can review the same container, and they all work in the one `agency_review` stage. So that the slowest one can be seen, each agency's review is also recorded on its own, from its **sample** to its **decision**. The agencies are the ones named in the study: `goeic`, `nfsa`, `agricultural_quarantine`, `veterinary_quarantine` and `drug_authority`.
+
+```bash
+curl -X POST localhost:8000/containers/ZZZU0000010/agency-reviews \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"agency_code": "nfsa", "sampled_at": "2026-03-01T10:00:00+02:00"}'
+
+curl -X POST localhost:8000/agency-reviews/1/decision \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"decision": "accepted", "decided_at": "2026-03-02T09:00:00+02:00"}'
+```
+
+- **In parallel.** Any number of agencies can have a review open at the same time, one each per container. A sample may be drawn before the container enters `agency_review`, for example while it is open for physical inspection, as the study recommends.
+- **Release waits for all of them.** `customs_release` is refused while an agency that drew a sample has not decided, or while an agency's latest decision is `rejected`. After a rejection the agency can draw a new sample, and its new decision then counts.
+- **What the system cannot know.** Which agencies a container needs depends on the goods and is not modelled, so a container with no recorded sample is not stopped.
+- Decisions are final, and no sample can be drawn after the container has entered `customs_release`.
+- Samples and decisions are recorded by users of the `regulatory_agencies` department, or an admin. That department records for all the agencies.
+- The `agency_review` stage is still recorded with enter and exit events, separately from the reviews. Visits from before migration `0013` have no reviews, because nobody recorded which agency they waited for.
 
 ### Logins and roles
 
@@ -323,11 +349,13 @@ curl -X PUT localhost:8000/shipments/1/contacts/broker \
 | `total_release` | first entry into `discharge_and_yard` | exit from `gate_out` | gate-out |
 | `customs_release` | the declaration was lodged (`lodged_at`, or else entry into `pre_arrival_declaration`) | exit from `customs_release` (permit issued) | the permit |
 | `post_release` | exit from `customs_release` | exit from `gate_out` | gate-out |
+| `agencies` | the agency drew its sample | the agency's decision | the decision |
 | `waiting` | time inside the total release window when the container was in no stage | | gate-out |
 | `stages`, `departments` | entry into a stage | exit from it, one value per visit | the exit |
 
 - `lanes`: for the containers that gated out in the period, how many were in each lane, their share, and their total release time. `lane: null` means no lane was recorded.
 - `over_target_now`: how many containers are in a stage longer than its target right now, per stage, per department and in total. It is a snapshot at the time of the request, not part of the period.
+- `agencies`: the time of each regulatory agency, and `pending_now`, how many reviews wait for its decision at the time of the request. Agencies work in parallel, so their times overlap: compare them, do not add them up.
 - Query parameters: `start` and `end` are port days, both included (default: the seven days up to today; at most 366 days). `lane` limits the whole report to one lane.
 - Times are in seconds. Percentiles use linear interpolation, the same as PostgreSQL's `percentile_cont` and most spreadsheets.
 - Because the declaration is usually lodged before the vessel arrives, `customs_release` can be longer than `total_release`, which starts at discharge.

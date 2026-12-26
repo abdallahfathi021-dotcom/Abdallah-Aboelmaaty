@@ -16,6 +16,7 @@ from pydantic import (
 
 from app import container_number
 from app.models import (
+    AgencyDecision,
     AlertKind,
     ContactRole,
     EventType,
@@ -244,6 +245,38 @@ class HoldClose(BaseModel):
         return names
 
 
+class AgencyOut(ORMModel):
+    code: str
+    name: str
+    name_ar: str
+
+
+class AgencyReviewCreate(BaseModel):
+    """An agency drew its sample; its decision comes later."""
+
+    agency_code: str
+    sampled_at: AwareDatetime
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class AgencyDecisionCreate(BaseModel):
+    decision: AgencyDecision
+    decided_at: AwareDatetime
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class AgencyReviewOut(ORMModel):
+    id: int
+    container_number: str
+    agency: AgencyOut
+    status: Literal["pending", "accepted", "rejected"]
+    sampled_at: datetime
+    decided_at: datetime | None
+    notes: str | None
+    sampled_by: str | None = Field(validation_alias="sampled_by_username")
+    decided_by: str | None = Field(validation_alias="decided_by_username")
+
+
 class StageVisitOut(BaseModel):
     stage_code: str
     stage_name: str
@@ -281,6 +314,7 @@ class TimelineOut(BaseModel):
     # because of that endorsement; release waits for it.
     return_inspection_pending: XrayEndorsement | None = None
     holds: list[HoldOut] = []
+    agency_reviews: list[AgencyReviewOut] = []
     as_of: datetime
 
 
@@ -370,6 +404,16 @@ class KpiDepartmentOut(BaseModel):
     over_target_now: int
 
 
+class KpiAgencyOut(BaseModel):
+    agency_code: str
+    agency_name: str
+    agency_name_ar: str
+    # From the sample to the decision, for reviews decided in the period.
+    reviews: KpiSummaryOut
+    # Reviews waiting for this agency's decision right now.
+    pending_now: int
+
+
 class KpiLaneOut(BaseModel):
     # Null for containers whose lane has not been recorded.
     lane: Lane | None
@@ -390,6 +434,7 @@ class KpiReportOut(BaseModel):
     waiting: KpiSummaryOut
     stages: list[KpiStageOut]
     departments: list[KpiDepartmentOut]
+    agencies: list[KpiAgencyOut]
     lanes: list[KpiLaneOut]
     over_target_now: int
 

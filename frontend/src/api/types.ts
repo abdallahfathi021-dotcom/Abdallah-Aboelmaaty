@@ -25,6 +25,19 @@ export interface Hold {
   closed_by: string | null;
 }
 
+// One regulatory agency's review, from its sample to its decision.
+export interface AgencyReview {
+  id: number;
+  container_number: string;
+  agency: { code: string; name: string; name_ar: string };
+  status: "pending" | "accepted" | "rejected";
+  sampled_at: string;
+  decided_at: string | null;
+  notes: string | null;
+  sampled_by: string | null;
+  decided_by: string | null;
+}
+
 export interface Department {
   id: number;
   code: string;
@@ -86,6 +99,7 @@ export interface Timeline {
   // Still has to go back to physical inspection before release.
   return_inspection_pending?: XrayEndorsement | null;
   holds?: Hold[];
+  agency_reviews?: AgencyReview[];
   as_of: string;
 }
 

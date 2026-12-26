@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router";
 import { ApiError, getStages, getTimeline } from "../api/client";
-import type { Hold, Stage, StageVisit, XrayEndorsement } from "../api/types";
+import type { AgencyReview, Hold, Stage, StageVisit, XrayEndorsement } from "../api/types";
 import { useApi } from "../api/useApi";
 import { LaneBadge } from "../components/LaneBadge";
 import { ErrorMessage, Loading } from "../components/Status";
@@ -44,6 +44,7 @@ export function TimelinePage() {
   const duration = (seconds: number) => formatDuration(seconds, locale);
   const endorsement = (value: XrayEndorsement) => t(`xray_${value}`);
   const holds = timeline.holds ?? [];
+  const agencyReviews = timeline.agency_reviews ?? [];
 
   return (
     <section className="timeline">
@@ -93,6 +94,10 @@ export function TimelinePage() {
           stages={byCode}
         />
       </div>
+
+      {agencyReviews.length > 0 && (
+        <AgencyReviews reviews={agencyReviews} asOf={timeline.as_of} />
+      )}
 
       <h2>{t("path")}</h2>
       <ol className="path">
@@ -186,6 +191,45 @@ function WhereNow({
 
 function isEndorsement(value: string | null | undefined): value is XrayEndorsement {
   return value === "no_notes" || value === "densities" || value === "suspicion";
+}
+
+function AgencyReviews({ reviews, asOf }: { reviews: AgencyReview[]; asOf: string }) {
+  const { t, locale, name } = useI18n();
+  const time = (iso: string) => formatDateTime(iso, locale);
+  // Reviews come in sampling order, and an agency's latest one is what counts.
+  const latest = new Map(reviews.map((review) => [review.agency.code, review.id]));
+  return (
+    <div className="agency-reviews">
+      <h2>{t("agencyReviews")}</h2>
+      <p className="muted">{t("agencyReviewsHelp")}</p>
+      <ul>
+        {reviews.map((review) => {
+          const superseded = latest.get(review.agency.code) !== review.id;
+          const end = review.decided_at ?? asOf;
+          // A sample can be a few minutes ahead of the server's clock.
+          const seconds = Math.max(0, (Date.parse(end) - Date.parse(review.sampled_at)) / 1000);
+          const blocks = review.status === "rejected" && !superseded;
+          return (
+            <li key={review.id} className={blocks ? "warning" : undefined}>
+              <strong>{name(review.agency)}</strong>
+              {": "}
+              {t(superseded ? "agency_resampled" : `agency_${review.status}`)}
+              <div className="muted">
+                {t("agencySampled", { time: time(review.sampled_at) })}
+                {review.decided_at && (
+                  <>
+                    {" – "}
+                    {t("agencyDecided", { time: time(review.decided_at) })}
+                  </>
+                )}{" "}
+                ({formatDuration(seconds, locale)})
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
 function Holds({ holds }: { holds: Hold[] }) {

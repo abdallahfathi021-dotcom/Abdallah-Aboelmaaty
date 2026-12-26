@@ -15,6 +15,9 @@ Measurement points, using the stages of the Damietta study:
   permit is issued. Counted in the period the permit was issued.
 * **post-release time**: exit from ``customs_release`` to exit from
   ``gate_out``. Counted in the period the container gated out.
+* **agency time**: each regulatory agency's review of a container, from its
+  sample to its decision, counted in the period of the decision. Agencies
+  work in parallel, so their times overlap and do not add up.
 * **waiting time**: inside the total release window, the time the container
   was in no stage at all. Counted with the total release time.
 * **stage and department time**: each finished stage visit, from entry to
@@ -239,6 +242,26 @@ def build_report(
         departments={code: Summary.of(values) for code, values in by_department.items()},
         lanes=lanes,
     )
+
+
+@dataclass(frozen=True)
+class ReviewSpan:
+    """One regulatory agency's review of a container."""
+
+    agency_code: str
+    sampled_at: datetime
+    decided_at: datetime | None
+
+
+def agency_times(
+    reviews: Iterable[ReviewSpan], *, start: datetime, end: datetime, agencies: Sequence[str]
+) -> dict[str, Summary]:
+    """Per agency code, the time from sample to decision for decisions in ``[start, end)``."""
+    durations: dict[str, list[timedelta]] = {code: [] for code in agencies}
+    for review in reviews:
+        if review.decided_at is not None and start <= review.decided_at < end:
+            durations[review.agency_code].append(review.decided_at - review.sampled_at)
+    return {code: Summary.of(values) for code, values in durations.items()}
 
 
 def over_target_now(

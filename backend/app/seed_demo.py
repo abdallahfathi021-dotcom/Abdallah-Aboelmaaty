@@ -21,6 +21,9 @@ from sqlalchemy.orm import Session
 from app.container_number import check_digit
 from app.db import SessionLocal
 from app.models import (
+    Agency,
+    AgencyDecision,
+    AgencyReview,
     ContactRole,
     Container,
     Declaration,
@@ -64,6 +67,8 @@ ENDORSEMENT_WEIGHTS = {
 }
 DEMO_OFFICERS = ["Demo Officer 1", "Demo Officer 2"]  # made-up names
 DEMO_COMMITTEE = ["Demo Member A", "Demo Member B", "Demo Member C"]
+# How many agencies review a container in the demo, and how likely each number is.
+AGENCY_COUNT_WEIGHTS = {1: 60, 2: 30, 3: 10}
 LANE_WEIGHTS = {Lane.GREEN: 40, Lane.BLUE: 15, Lane.YELLOW: 20, Lane.RED: 25}
 
 
@@ -94,6 +99,7 @@ def seed(
     stages = list(session.scalars(select(Stage).order_by(Stage.sequence)))
     if not stages:
         raise SystemExit("No stages found. Run 'alembic upgrade head' first.")
+    agencies = list(session.scalars(select(Agency).order_by(Agency.id)))
 
     taken = set(session.scalars(select(Container.number)))
     taken_bills = set(session.scalars(select(Shipment.bill_of_lading)))
@@ -137,6 +143,10 @@ def seed(
             for stage, outcome in _steps(_path_for(lane, stages, rng), rng):
                 low, high = DEMO_HOURS[stage.code]
                 duration = timedelta(hours=rng.uniform(low, high))
+                if stage.code == "agency_review" and clock < now:
+                    session.add_all(
+                        _demo_reviews(container, agencies, clock, clock + duration, now)
+                    )
                 if clock + duration > now:
                     if clock < now:
                         session.add(_event(container, stage, EventType.ENTER, clock))
@@ -177,6 +187,32 @@ def _steps(path: list[Stage], rng: random.Random) -> Iterator[tuple[Stage, XrayE
         yield stage, endorsement
         if endorsement.needs_return_inspection and inspection is not None:
             yield inspection, None
+
+
+def _demo_reviews(
+    container: Container, agencies: list[Agency], start: datetime, end: datetime, now: datetime
+) -> Iterator[AgencyReview]:
+    """The agencies reviewing the container in one agency stage visit, in parallel.
+
+    The slowest one decides when the visit ends. Decisions later than ``now``
+    have not been made yet. Everything is accepted, so the path can go on.
+    """
+    # Drawn apart from the paths, so that a seed gives the same paths as before.
+    rng = random.Random(container.number)
+    count = rng.choices(list(AGENCY_COUNT_WEIGHTS), weights=list(AGENCY_COUNT_WEIGHTS.values()))[0]
+    for i, agency in enumerate(rng.sample(agencies, count)):
+        sampled_at = start + (end - start) * rng.uniform(0, 0.1)
+        decided_at = end if i == 0 else start + (end - start) * rng.uniform(0.2, 1)
+        if sampled_at > now:
+            continue
+        decided = decided_at <= now
+        yield AgencyReview(
+            container=container,
+            agency=agency,
+            sampled_at=sampled_at,
+            decided_at=decided_at if decided else None,
+            decision=AgencyDecision.ACCEPTED if decided else None,
+        )
 
 
 def _demo_hold(container: Container, stage: Stage, event: StageEvent, rng: random.Random) -> Hold:
