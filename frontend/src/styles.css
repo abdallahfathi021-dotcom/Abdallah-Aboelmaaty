@@ -352,7 +352,8 @@ tr.over-target {
   color: var(--error-fg);
 }
 
-.holds ul {
+.holds ul,
+.agency-reviews ul {
   list-style: none;
   padding: 0;
   display: grid;

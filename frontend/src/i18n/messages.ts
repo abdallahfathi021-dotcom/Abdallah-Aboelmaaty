@@ -93,6 +93,15 @@ const en = {
   holdRaised: "Raised {time}",
   holdClosedBy: "Closed {time} by movement officer {officer} and committee: {committee}",
   onHold: "On hold",
+
+  agencyReviews: "Regulatory agencies",
+  agencyReviewsHelp: "The agencies work in parallel. Release waits for all of them.",
+  agency_pending: "Waiting for its decision",
+  agency_accepted: "Accepted",
+  agency_rejected: "Rejected, release is blocked",
+  agency_resampled: "Rejected, then sampled again",
+  agencySampled: "Sample drawn {time}",
+  agencyDecided: "decided {time}",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -187,6 +196,15 @@ const ar: Record<MessageKey, string> = {
   holdRaised: "بدأ {time}",
   holdClosedBy: "رُفع {time} بتوقيع مأمور الحركة {officer} واللجنة: {committee}",
   onHold: "موقوفة",
+
+  agencyReviews: "الجهات الرقابية",
+  agencyReviewsHelp: "الجهات تعمل بالتوازي، والإفراج ينتظر قرارها كلها.",
+  agency_pending: "في انتظار القرار",
+  agency_accepted: "قبول",
+  agency_rejected: "رفض، والإفراج موقوف",
+  agency_resampled: "رفض، ثم سُحبت عينة جديدة",
+  agencySampled: "سُحبت العينة {time}",
+  agencyDecided: "صدر القرار {time}",
 };
 
 export const messages: Record<Language, Record<MessageKey, string>> = { en, ar };

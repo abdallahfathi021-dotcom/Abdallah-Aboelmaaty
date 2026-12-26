@@ -1,6 +1,6 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { StageVisit, Timeline } from "../api/types";
+import type { AgencyReview, StageVisit, Timeline } from "../api/types";
 import { CONTAINER, STAGES } from "../test/fixtures";
 import { mockApi, renderAt } from "../test/render";
 import { TimelinePage } from "./TimelinePage";
@@ -114,6 +114,54 @@ describe("TimelinePage", () => {
     expect(screen.getAllByText("الفحص بالأشعة").length).toBeGreaterThan(0);
     expect(document.documentElement).toHaveAttribute("dir", "rtl");
     expect(document.documentElement).toHaveAttribute("lang", "ar");
+  });
+
+  it("lists each regulatory agency's review with its own time", async () => {
+    const review = (
+      id: number,
+      code: string,
+      status: AgencyReview["status"],
+      sampled_at: string,
+      decided_at: string | null,
+    ): AgencyReview => ({
+      id,
+      container_number: CONTAINER,
+      agency: { code, name: `Agency ${code}`, name_ar: `جهة ${code}` },
+      status,
+      sampled_at,
+      decided_at,
+      notes: null,
+      sampled_by: null,
+      decided_by: null,
+    });
+    mockTimeline({
+      ...IN_XRAY,
+      agency_reviews: [
+        review(1, "a", "rejected", "2026-03-01T07:00:00Z", "2026-03-01T09:00:00Z"),
+        review(2, "b", "accepted", "2026-03-01T07:00:00Z", "2026-03-01T12:00:00Z"),
+        review(3, "c", "rejected", "2026-03-01T08:00:00Z", "2026-03-01T09:00:00Z"),
+        review(4, "a", "pending", "2026-03-01T10:00:00Z", null),
+      ],
+    });
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+
+    const heading = await screen.findByRole("heading", { name: "Regulatory agencies" });
+    const items = [...heading.parentElement!.querySelectorAll("li")];
+    expect(items).toHaveLength(4);
+    expect(items[0]).toHaveTextContent("Agency a: Rejected, then sampled again");
+    expect(items[0]).not.toHaveClass("warning");
+    expect(items[1]).toHaveTextContent(/Agency b: Accepted.*\(5 hrs?\)/);
+    expect(items[2]).toHaveTextContent("Agency c: Rejected, release is blocked");
+    expect(items[2]).toHaveClass("warning");
+    // Still pending: counted up to the time of the timeline, 16:00.
+    expect(items[3]).toHaveTextContent(/Agency a: Waiting for its decision.*\(6 hrs?\)/);
+  });
+
+  it("does not mention agencies when none has sampled the container", async () => {
+    mockTimeline({ ...IN_XRAY, agency_reviews: [] });
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+    await screen.findByRole("heading", { name: `Container ${CONTAINER}` });
+    expect(screen.queryByRole("heading", { name: "Regulatory agencies" })).toBeNull();
   });
 
   it("shows a suspicion endorsement, the pending return and the open hold", async () => {
