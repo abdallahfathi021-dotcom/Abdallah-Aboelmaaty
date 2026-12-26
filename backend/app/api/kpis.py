@@ -12,10 +12,17 @@ from sqlalchemy.orm import Session, selectinload
 from app.api.deps import SessionDep, require_role
 from app.boards import day_bounds
 from app.config import get_settings
-from app.kpi_queries import Period, over_target_counts, release_report
+from app.kpi_queries import (
+    Period,
+    agency_times,
+    over_target_counts,
+    pending_agency_reviews,
+    release_report,
+)
 from app.kpis import Summary
-from app.models import Department, Lane, Stage, UserRole
+from app.models import Agency, Department, Lane, Stage, UserRole
 from app.schemas import (
+    KpiAgencyOut,
     KpiDepartmentOut,
     KpiLaneOut,
     KpiReportOut,
@@ -75,7 +82,12 @@ def build_kpi_report(
     )
     departments = list(session.scalars(select(Department).order_by(Department.id)))
 
-    report = release_report(session, Period(period_start, period_end, lane), stages)
+    agencies = list(session.scalars(select(Agency).order_by(Agency.id)))
+
+    period = Period(period_start, period_end, lane)
+    report = release_report(session, period, stages)
+    by_agency = agency_times(session, period, agencies)
+    pending_by_agency = pending_agency_reviews(session, agencies, lane)
     over_by_stage = over_target_counts(session, stages, now, lane)
     over_by_department: dict[str, int] = defaultdict(int)
     for s in stages:
@@ -112,6 +124,16 @@ def build_kpi_report(
                 over_target_now=over_by_department[d.code],
             )
             for d in departments
+        ],
+        agencies=[
+            KpiAgencyOut(
+                agency_code=a.code,
+                agency_name=a.name,
+                agency_name_ar=a.name_ar,
+                reviews=_summary_out(by_agency[a.code]),
+                pending_now=pending_by_agency[a.code],
+            )
+            for a in agencies
         ],
         lanes=[
             KpiLaneOut(
@@ -186,11 +208,16 @@ def release_times_csv(
         row("stage", s.stage_code, s.visits)
     for d in report.departments:
         row("department", d.department_code, d.visits)
+    for a in report.agencies:
+        row("agency", a.agency_code, a.reviews)
     for k in report.lanes:
         row("lane", k.lane or "unassigned", k.total_release, f"{k.share:.4f}")
     for s in report.stages:
         if s.over_target_now:
             writer.writerow(["over_target_now", s.stage_code, s.over_target_now, "", "", ""])
+    for a in report.agencies:
+        if a.pending_now:
+            writer.writerow(["agency_pending_now", a.agency_code, a.pending_now, "", "", ""])
 
     filename = f"release-times_{report.start}_{report.end}.csv"
     return Response(

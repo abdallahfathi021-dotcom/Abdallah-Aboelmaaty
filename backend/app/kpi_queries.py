@@ -41,7 +41,16 @@ from app.kpis import (
     Summary,
 )
 from app.lanes import governing_lane, has_lane
-from app.models import Container, Declaration, EventType, Lane, Stage, StageEvent
+from app.models import (
+    Agency,
+    AgencyReview,
+    Container,
+    Declaration,
+    EventType,
+    Lane,
+    Stage,
+    StageEvent,
+)
 from app.transitions import FINAL_STAGE
 
 
@@ -282,6 +291,43 @@ def release_report(session: Session, period: Period, stages: Sequence[Stage]) ->
             if lane in per_lane and per_lane[lane][0]
         ],
     )
+
+
+def agency_times(
+    session: Session, period: Period, agencies: Sequence[Agency]
+) -> dict[str, Summary]:
+    """The same as :func:`app.kpis.agency_times`, for decisions in the period."""
+    query = (
+        select(
+            AgencyReview.agency_id,
+            *_summary_columns(_seconds(AgencyReview.sampled_at, AgencyReview.decided_at)),
+        )
+        .where(period.contains(AgencyReview.decided_at))
+        .group_by(AgencyReview.agency_id)
+    )
+    if period.lane is not None:
+        query = query.join(Container, Container.id == AgencyReview.container_id).where(
+            has_lane(Container.shipment_id, period.lane)
+        )
+    by_id = {agency_id: _summary(*values) for agency_id, *values in session.execute(query)}
+    return {a.code: by_id.get(a.id, Summary(0, None, None)) for a in agencies}
+
+
+def pending_agency_reviews(
+    session: Session, agencies: Sequence[Agency], lane: Lane | None = None
+) -> dict[str, int]:
+    """Per agency code, how many reviews wait for its decision right now."""
+    query = (
+        select(AgencyReview.agency_id, func.count())
+        .where(AgencyReview.decided_at.is_(None))
+        .group_by(AgencyReview.agency_id)
+    )
+    if lane is not None:
+        query = query.join(Container, Container.id == AgencyReview.container_id).where(
+            has_lane(Container.shipment_id, lane)
+        )
+    counts = dict(session.execute(query).all())
+    return {a.code: counts.get(a.id, 0) for a in agencies}
 
 
 def over_target_counts(

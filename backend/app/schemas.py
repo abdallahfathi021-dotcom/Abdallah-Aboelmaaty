@@ -404,6 +404,16 @@ class KpiDepartmentOut(BaseModel):
     over_target_now: int
 
 
+class KpiAgencyOut(BaseModel):
+    agency_code: str
+    agency_name: str
+    agency_name_ar: str
+    # From the sample to the decision, for reviews decided in the period.
+    reviews: KpiSummaryOut
+    # Reviews waiting for this agency's decision right now.
+    pending_now: int
+
+
 class KpiLaneOut(BaseModel):
     # Null for containers whose lane has not been recorded.
     lane: Lane | None
@@ -424,6 +434,7 @@ class KpiReportOut(BaseModel):
     waiting: KpiSummaryOut
     stages: list[KpiStageOut]
     departments: list[KpiDepartmentOut]
+    agencies: list[KpiAgencyOut]
     lanes: list[KpiLaneOut]
     over_target_now: int
 

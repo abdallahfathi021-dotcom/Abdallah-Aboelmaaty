@@ -13,10 +13,33 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.kpi_queries import Period, over_target_counts, release_report
-from app.kpis import ContainerHistory, Summary, build_report, over_target_now
+from app.kpi_queries import (
+    Period,
+    agency_times,
+    over_target_counts,
+    pending_agency_reviews,
+    release_report,
+)
+from app.kpis import (
+    ContainerHistory,
+    ReviewSpan,
+    Summary,
+    build_report,
+    over_target_now,
+)
+from app.kpis import agency_times as reference_agency_times
 from app.lanes import container_lane
-from app.models import Container, Declaration, EventType, Lane, Shipment, Stage, StageEvent
+from app.models import (
+    Agency,
+    AgencyReview,
+    Container,
+    Declaration,
+    EventType,
+    Lane,
+    Shipment,
+    Stage,
+    StageEvent,
+)
 from app.seed_demo import seed
 from app.transitions import LoggedEvent
 from tests.helpers import new_container_number
@@ -176,3 +199,29 @@ def test_a_visit_exactly_at_its_target_is_not_over_it(session):
     at_target = T0 + timedelta(minutes=5)
     assert over_target_counts(session, [scan], at_target) == {"xray_scan": 0}
     assert over_target_counts(session, [scan], at_target + timedelta(seconds=1)) == {"xray_scan": 1}
+
+
+@pytest.mark.parametrize("lane", LANES)
+def test_agency_times(session, lane):
+    seed(session, 200, random.Random(23), NOW, history_days=40)
+    agencies = list(session.scalars(select(Agency).order_by(Agency.id)))
+    reviews = [
+        r
+        for r in session.scalars(select(AgencyReview))
+        if lane is None or container_lane(r.container) is lane
+    ]
+    spans = [ReviewSpan(r.agency.code, r.sampled_at, r.decided_at) for r in reviews]
+    codes = [a.code for a in agencies]
+    for start, end in (
+        (NOW - timedelta(days=60), NOW),
+        (NOW - timedelta(days=14), NOW - timedelta(days=7)),
+    ):
+        actual = agency_times(session, Period(start, end, lane), agencies)
+        assert actual == reference_agency_times(spans, start=start, end=end, agencies=codes)
+    if lane in (None, Lane.RED):
+        assert sum(summary.count for summary in actual.values()) > 0
+
+    pending = pending_agency_reviews(session, agencies, lane)
+    assert pending == {c: sum(r.agency.code == c and r.is_pending for r in reviews) for c in codes}
+    if lane is None:
+        assert sum(pending.values()) > 0

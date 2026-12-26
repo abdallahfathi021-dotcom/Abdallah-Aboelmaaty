@@ -185,3 +185,44 @@ def test_csv_export(client):
     assert by_key[("stage", "valuation")]["median_hours"] == ""
     assert by_key[("lane", "red")]["share"] == "0.5000"
     assert ("department", "customs_inspection") in by_key
+
+
+def agency_review(client, number: str, agency: str, sampled: float, decided: float | None) -> None:
+    response = client.post(
+        f"/containers/{number}/agency-reviews",
+        json={"agency_code": agency, "sampled_at": at(sampled).isoformat()},
+    )
+    ok(response)
+    if decided is not None:
+        response = client.post(
+            f"/agency-reviews/{response.json()['id']}/decision",
+            json={"decision": "accepted", "decided_at": at(decided).isoformat()},
+        )
+        assert response.status_code == 200, response.text
+
+
+def test_time_per_regulatory_agency(client):
+    first, second = container(client, "red"), container(client, "yellow")
+    # In parallel on the first container: each agency has its own time.
+    agency_review(client, first, "goeic", 0, 10)
+    agency_review(client, first, "nfsa", 1, 49)
+    agency_review(client, second, "goeic", 0, 20)
+    agency_review(client, second, "nfsa", 5, None)
+    # Decided after the period.
+    agency_review(client, second, "veterinary_quarantine", 0, 24 * 20)
+
+    agencies = {a["agency_code"]: a for a in report(client)["agencies"]}
+    assert agencies["goeic"]["reviews"]["count"] == 2
+    assert agencies["goeic"]["reviews"]["median_seconds"] == 15 * 3600
+    assert agencies["goeic"]["pending_now"] == 0
+    assert agencies["nfsa"]["reviews"]["median_seconds"] == 48 * 3600
+    assert agencies["nfsa"]["pending_now"] == 1
+    assert agencies["veterinary_quarantine"]["reviews"]["count"] == 0
+
+    red = {a["agency_code"]: a for a in report(client, lane="red")["agencies"]}
+    assert red["goeic"]["reviews"]["median_seconds"] == 10 * 3600
+    assert red["nfsa"]["pending_now"] == 0
+
+    text = client.get("/kpis/release-times.csv", params=PERIOD).text
+    assert "agency,goeic,2,,15.000,19.000\n" in text
+    assert "agency_pending_now,nfsa,1,,,\n" in text
