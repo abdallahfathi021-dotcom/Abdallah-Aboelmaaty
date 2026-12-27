@@ -14,10 +14,14 @@ const en = {
   syntheticData: "Demo system with synthetic data only.",
 
   searchTitle: "Find a container",
-  searchHelp: "Enter the container number, for example ZZZU0000010.",
+  searchHelp: "Enter the container number, for example ZZZU0000010, or part of it, such as the last digits.",
   searchLabel: "Container number",
-  searchButton: "Show path",
-  searchInvalid: "This is not a valid container number (4 letters, 7 digits, correct check digit).",
+  searchButton: "Search",
+  searchInvalid:
+    "This is not a valid container number (4 letters, 7 digits, correct check digit), or a part of one (at least 3 letters or digits).",
+  searchMatches: "Containers matching {part}",
+  searchNoMatches: "No registered container number contains {part}.",
+  searchMore: "Only the first {shown} are listed. Type more of the number to narrow the list.",
 
   timelineTitle: "Container {number}",
   notFound: "Container {number} is not registered.",
@@ -117,10 +121,14 @@ const ar: Record<MessageKey, string> = {
   syntheticData: "نظام تجريبي ببيانات وهمية فقط.",
 
   searchTitle: "البحث عن حاوية",
-  searchHelp: "اكتب رقم الحاوية، مثل ZZZU0000010.",
+  searchHelp: "اكتب رقم الحاوية، مثل ZZZU0000010، أو جزءاً منه، مثل آخر الأرقام.",
   searchLabel: "رقم الحاوية",
-  searchButton: "عرض المسار",
-  searchInvalid: "رقم الحاوية غير صحيح (4 حروف و7 أرقام ورقم تحقق صحيح).",
+  searchButton: "بحث",
+  searchInvalid:
+    "رقم الحاوية غير صحيح (4 حروف و7 أرقام ورقم تحقق صحيح)، ولا يصلح جزءاً من رقم (3 حروف أو أرقام على الأقل).",
+  searchMatches: "الحاويات المطابقة لـ {part}",
+  searchNoMatches: "لا توجد حاوية مسجلة يحتوي رقمها على {part}.",
+  searchMore: "معروض أول {shown} فقط. اكتب جزءاً أكبر من الرقم لتضييق القائمة.",
 
   timelineTitle: "الحاوية {number}",
   notFound: "الحاوية {number} غير مسجلة.",

@@ -115,6 +115,14 @@ button {
   letter-spacing: 0.05em;
 }
 
+.matches {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.5rem;
+}
+
 .field-error,
 .error {
   color: var(--error-fg);
