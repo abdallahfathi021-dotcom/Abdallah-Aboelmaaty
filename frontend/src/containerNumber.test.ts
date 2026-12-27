@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkDigit, isValid, normalize } from "./containerNumber";
+import { checkDigit, isSearchablePart, isValid, normalize } from "./containerNumber";
 
 describe("container numbers", () => {
   it("normalizes spaces, dashes and case", () => {
@@ -19,5 +19,13 @@ describe("container numbers", () => {
     expect(isValid("ZZZU0000011")).toBe(false); // wrong check digit
     expect(isValid("ZZZX0000010")).toBe(false); // category must be U, J or Z
     expect(isValid("ZZZU000001")).toBe(false); // too short
+  });
+
+  it("knows which parts of a number can be searched for", () => {
+    expect(isSearchablePart("010")).toBe(true);
+    expect(isSearchablePart("zzzu 0000-01")).toBe(true);
+    expect(isSearchablePart("1 0")).toBe(false); // too short
+    expect(isSearchablePart("ZZZU0000011")).toBe(false); // complete, though invalid
+    expect(isSearchablePart("12%4")).toBe(false);
   });
 });
