@@ -63,11 +63,34 @@ def create_container(body: ContainerCreate, session: SessionDep, user: RecorderU
 @router.get("/containers", response_model=list[ContainerOut])
 def list_containers(
     session: SessionDep,
+    q: str | None = Query(
+        default=None,
+        description="Part of a container number, 3 to 11 letters or digits. "
+        "Case, spaces and dashes are ignored.",
+    ),
     shipment_id: int | None = None,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> list[Container]:
-    query = select(Container).order_by(Container.id).limit(limit).offset(offset)
+    """Containers in the order they were registered, or those matching ``q``.
+
+    People often have only the last digits, so numbers that end with ``q``
+    come first, then the other matches, each in number order.
+    """
+    query = select(Container).limit(limit).offset(offset)
+    if q is None:
+        query = query.order_by(Container.id)
+    else:
+        if not container_number.is_searchable(q):
+            raise HTTPException(
+                422,
+                f"q must be {container_number.MIN_SEARCH_LENGTH} to 11 letters or digits "
+                "of a container number",
+            )
+        part = container_number.normalize(q)
+        query = query.where(Container.number.contains(part, autoescape=True)).order_by(
+            Container.number.endswith(part, autoescape=True).desc(), Container.number
+        )
     if shipment_id is not None:
         query = query.where(Container.shipment_id == shipment_id)
     return list(session.scalars(query))

@@ -8,6 +8,10 @@ import re
 
 _PATTERN = re.compile(r"^[A-Z]{3}[UJZ][0-9]{7}$")
 
+# Shorter parts match too many containers to be useful.
+MIN_SEARCH_LENGTH = 3
+_SEARCH_PATTERN = re.compile(rf"[A-Z0-9]{{{MIN_SEARCH_LENGTH},11}}")
+
 
 def _letter_values() -> dict[str, int]:
     # Letters count from 10 upwards, skipping multiples of 11 (11, 22, 33).
@@ -43,3 +47,8 @@ def is_valid(number: str) -> bool:
     if not _PATTERN.match(number):
         return False
     return check_digit(number[:10]) == int(number[10])
+
+
+def is_searchable(part: str) -> bool:
+    """Whether ``part``, once normalized, can be looked for inside container numbers."""
+    return _SEARCH_PATTERN.fullmatch(normalize(part)) is not None

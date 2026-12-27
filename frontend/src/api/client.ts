@@ -55,6 +55,17 @@ export function getContainer(number: string, signal?: AbortSignal): Promise<Cont
   return getJson(`/containers/${encodeURIComponent(number)}`, signal);
 }
 
+export const MATCHES_SHOWN = 20;
+
+/**
+ * Containers whose number contains `part`, those ending with it first. Asks
+ * for one more than MATCHES_SHOWN, so the caller can tell that there are more.
+ */
+export function searchContainers(part: string, signal?: AbortSignal): Promise<Container[]> {
+  const params = new URLSearchParams({ q: part, limit: String(MATCHES_SHOWN + 1) });
+  return getJson(`/containers?${params.toString()}`, signal);
+}
+
 export function getTimeline(number: string, signal?: AbortSignal): Promise<Timeline> {
   return getJson(`/containers/${encodeURIComponent(number)}/timeline`, signal);
 }

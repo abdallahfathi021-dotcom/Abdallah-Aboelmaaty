@@ -107,7 +107,7 @@ npm run dev
 
 Open http://localhost:5173. The dev server forwards `/api/...` to the backend, so the backend needs no CORS setup; point it elsewhere with `API_URL=http://host:port npm run dev`.
 
-- **Find a container** (`/`): type a container number; it is checked (ISO 6346 check digit) before the API is called.
+- **Find a container** (`/`): type a container number, or part of it (at least 3 letters or digits), such as the last digits from a phone call. A complete number is checked (ISO 6346 check digit) and opens its timeline; a part lists the first 20 matching containers.
 - **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 14 stages in the port's order with the time spent in each visit. Physical inspection and X-ray show as "not needed" for lanes other than red. The regulatory agencies that sampled the container are listed with each one's decision and time.
 - **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for a user who may see them; until the web app has a login page (issue #23) it shows a note there instead.
 - **Arabic and English**: the button at the top switches language and direction (right to left in Arabic), and the choice is remembered in the browser. Stage and department names come from the API in both languages. Times are shown in the port's time zone (`VITE_PORT_TIMEZONE`, default `Africa/Cairo`), with Latin digits in both languages.
@@ -152,6 +152,7 @@ CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.
 | POST, GET | `/shipments/{id}/declarations` | Lodge a customs declaration |
 | PATCH | `/declarations/{id}/lane` | Record the risk lane: green, blue, yellow or red |
 | POST, GET | `/containers`, `/containers/{number}` | Register a container (ISO 6346 number) |
+| GET | `/containers?q=...` | Find containers by part of the number (3 to 11 letters or digits; case, spaces and dashes ignored), those ending with it first |
 | POST, GET | `/containers/{number}/events` | Record or list stage enter/exit events |
 | GET | `/containers/{number}/timeline` | Current stage, dwell per stage, waiting and elapsed time, X-ray endorsement, holds and agency reviews |
 | GET | `/containers/{number}/holds`, `/holds` | A container's holds, or open (or closed, or all) holds across containers |
