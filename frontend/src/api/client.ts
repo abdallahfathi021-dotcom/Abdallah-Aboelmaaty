@@ -9,8 +9,9 @@ import type {
   Timeline,
 } from "./types";
 
-// Requests go to /api, which the Vite dev and preview servers forward to the
-// backend (see vite.config.ts). VITE_API_BASE overrides it for other setups.
+// Requests go to /api, which is forwarded to the backend: by the Vite dev and
+// preview servers (vite.config.ts) and by nginx in production (nginx.conf).
+// VITE_API_BASE overrides it for other setups.
 const API_BASE: string = import.meta.env.VITE_API_BASE ?? "/api";
 
 export class ApiError extends Error {
