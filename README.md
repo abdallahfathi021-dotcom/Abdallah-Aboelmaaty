@@ -53,7 +53,11 @@ backend/
 frontend/               React + TypeScript web app (Vite)
   src/pages/            container search, timeline, department views
   src/i18n/             Arabic and English text, right-to-left switch
+  nginx.conf            web server in production: the built app, and /api
 docs/                   background study
+scripts/                check of a running deployment
+docker-compose.yml      PostgreSQL for development
+docker-compose.prod.yml the whole platform, see "Production"
 ```
 
 ## Development setup
@@ -114,6 +118,8 @@ Open http://localhost:5173. The dev server forwards `/api/...` to the backend, s
 
 Run `python -m app.seed_demo` first to have synthetic containers to look at.
 
+This is for development. To serve the built web app, see [Production](#production).
+
 ### Tests and lint
 
 ```bash
@@ -131,7 +137,41 @@ npm run lint && npm run typecheck && npm test
 
 The backend tests use the `tracking_test` database (override with `TEST_DATABASE_URL`). They build the schema by running the migrations, so the migrations are tested too, and each test is rolled back.
 
-CI runs the same steps on every pull request, see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+CI runs the same steps on every pull request, and also starts the production setup below and checks it, see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+## Production
+
+`docker-compose.prod.yml` runs the whole platform on one machine. Requirements: Docker Engine 25 or newer with the Compose plugin (developed with Compose 5.8).
+
+| Service | What it does |
+| --- | --- |
+| `web` | nginx: serves the built web app and forwards `/api/...` to `api`, so the browser sees one origin and no CORS setup is needed. The only service with a published port. |
+| `api` | The FastAPI backend |
+| `alerts` | The delay alert check, repeating every `ALERT_CHECK_INTERVAL_SECONDS` |
+| `migrate` | Upgrades the database schema at each start, then exits |
+| `db` | PostgreSQL 16, with its data in a volume separate from the development database's |
+
+```bash
+# 1. Settings: choose a database password
+cp .env.example .env
+
+# 2. Build and start everything
+docker compose -f docker-compose.prod.yml up -d --build --wait
+
+# 3. Create the first admin (asks for a password)
+docker compose -f docker-compose.prod.yml exec api python -m app.create_user admin1 --role admin
+
+# 4. Check it (reads only)
+python scripts/check_deployment.py http://localhost:8080
+```
+
+The web app is then at http://localhost:8080 and the interactive API docs at http://localhost:8080/api/docs. The API paths in this README are the same with `/api` in front, for example `http://localhost:8080/api/stages`.
+
+- **Before opening it to other machines:** it listens on this machine only (`WEB_LISTEN=127.0.0.1:8080`), for two reasons. Container paths can still be read without a login (issue #23), and it speaks plain HTTP, which would send passwords and login tokens unencrypted. Put a server that does HTTPS in front of it, and limit who can reach it, before changing that.
+- **Settings** are in `.env`, listed in [`.env.example`](.env.example); run step 2 again after changing them. `PORT_TIMEZONE` is also written into the web app when it is built, so it needs the `--build`.
+- **Upgrading:** take a backup, `git pull`, then step 2 again. Migrations run by themselves, before the new API starts.
+- **Backup:** `docker compose -f docker-compose.prod.yml exec -T db pg_dump -U tracking -Fc tracking > tracking.dump`. The file holds personal data (contacts), so store it accordingly.
+- **Stopping:** `docker compose -f docker-compose.prod.yml down` keeps the data. Adding `-v` **deletes the database**.
 
 ## API overview
 
