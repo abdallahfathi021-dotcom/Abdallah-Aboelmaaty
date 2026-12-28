@@ -1,0 +1,102 @@
+# The whole platform on one machine: database, API, alert job, and the web
+# server, which is the only service with a published port. Settings come from
+# .env, see .env.example. Start with:
+#   docker compose -f docker-compose.prod.yml up -d --build
+
+# Its own name, so it never shares the development database's volume.
+name: tracking-prod
+
+x-backend: &backend
+  build: ./backend
+  image: tracking-backend
+  init: true
+  environment: &backend-env
+    # The password goes in PGPASSWORD, so it may hold any character without
+    # being escaped for a URL.
+    DATABASE_URL: postgresql+psycopg://tracking@db:5432/tracking
+    PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    # Without a value here, these are passed on only when set in .env.
+    PORT_TIMEZONE:
+    ACCESS_TOKEN_HOURS:
+    FREE_STORAGE_DAYS:
+    STORAGE_WARNING_DAYS:
+    ALERT_CHECK_INTERVAL_SECONDS:
+    SMTP_HOST:
+    SMTP_PORT:
+    SMTP_SECURITY:
+    SMTP_USERNAME:
+    SMTP_PASSWORD:
+    SMTP_FROM:
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tracking
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: tracking
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: while a new database is being set up, the server listens on
+      # its local socket only, and is about to restart.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tracking"]
+      interval: 5s
+      retries: 10
+
+  # Runs once per start and exits. The API and the alert job wait for it.
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as r; r.urlopen("http://127.0.0.1:8000/health", timeout=3)
+      interval: 10s
+      start_period: 30s
+      start_interval: 1s
+
+  # The delay alert check, every ALERT_CHECK_INTERVAL_SECONDS.
+  alerts:
+    <<: *backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.alert_job", "--loop"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_PORT_TIMEZONE: ${PORT_TIMEZONE:-Africa/Cairo}
+    image: tracking-web
+    restart: unless-stopped
+    ports:
+      # This machine only by default: container paths can be read without a
+      # login, and there is no HTTPS here. See the README before changing it.
+      - "${WEB_LISTEN:-127.0.0.1:8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      start_period: 10s
+      start_interval: 1s
+
+volumes:
+  db-data:
