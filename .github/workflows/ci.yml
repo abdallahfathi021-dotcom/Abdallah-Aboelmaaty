@@ -74,3 +74,25 @@ jobs:
         run: npm test
       - name: Build
         run: npx vite build
+
+  # Builds the production images, starts them, and checks that the web server
+  # serves both the web app and the API.
+  deployment:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: docker-compose.prod.yml
+      # Only for this throwaway database.
+      POSTGRES_PASSWORD: test-only-password
+    steps:
+      - uses: actions/checkout@v5
+      - name: Lint the check script
+        run: pipx run ruff check --config backend/pyproject.toml scripts
+      - name: Build
+        run: docker compose build
+      - name: Start
+        run: docker compose up -d --wait --wait-timeout 120
+      - name: Check
+        run: python3 scripts/check_deployment.py http://localhost:8080
+      - name: Logs
+        if: failure()
+        run: docker compose logs
