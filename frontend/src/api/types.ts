@@ -8,6 +8,9 @@ export const LANES: readonly Lane[] = ["green", "blue", "yellow", "red"];
 // What the X-ray specialist writes on the image, recorded on the scan's exit.
 export type XrayEndorsement = "no_notes" | "densities" | "suspicion";
 
+// What a return inspection after X-ray found.
+export type InspectionResult = "violation_found" | "no_violation_found";
+
 export interface Hold {
   id: number;
   container_number: string;
@@ -73,7 +76,8 @@ export interface StageVisit {
   exited_at: string | null;
   is_open: boolean;
   dwell_seconds: number;
-  // Recorded at exit; for an X-ray scan, the endorsement.
+  // Recorded at exit; for an X-ray scan the endorsement, for a return inspection
+  // its result.
   outcome?: string | null;
   // Set on a physical inspection visit that is a return after X-ray.
   after_xray?: XrayEndorsement | null;

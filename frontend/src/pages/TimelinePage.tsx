@@ -1,6 +1,13 @@
 import { Link, useParams } from "react-router";
 import { ApiError, getStages, getTimeline } from "../api/client";
-import type { AgencyReview, Hold, Stage, StageVisit, XrayEndorsement } from "../api/types";
+import type {
+  AgencyReview,
+  Hold,
+  InspectionResult,
+  Stage,
+  StageVisit,
+  XrayEndorsement,
+} from "../api/types";
 import { useApi } from "../api/useApi";
 import { LaneBadge } from "../components/LaneBadge";
 import { ErrorMessage, Loading } from "../components/Status";
@@ -136,6 +143,12 @@ export function TimelinePage() {
                         {t("xrayEndorsement")}: <strong>{endorsement(visit.outcome)}</strong>
                       </>
                     )}
+                    {visit.after_xray && isInspectionResult(visit.outcome) && (
+                      <>
+                        {" · "}
+                        {t("inspectionResult")}: <strong>{t(`inspection_${visit.outcome}`)}</strong>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -191,6 +204,10 @@ function WhereNow({
 
 function isEndorsement(value: string | null | undefined): value is XrayEndorsement {
   return value === "no_notes" || value === "densities" || value === "suspicion";
+}
+
+function isInspectionResult(value: string | null | undefined): value is InspectionResult {
+  return value === "violation_found" || value === "no_violation_found";
 }
 
 function AgencyReviews({ reviews, asOf }: { reviews: AgencyReview[]; asOf: string }) {
