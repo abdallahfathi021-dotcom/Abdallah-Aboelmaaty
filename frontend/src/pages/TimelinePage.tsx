@@ -125,10 +125,12 @@ export function TimelinePage() {
                       </span>
                     )}{" "}
                     {t("entered")} {time(visit.entered_at)}
+                    <RecordedBy user={visit.entered_by} />
                     {" – "}
                     {visit.exited_at
                       ? `${t("left")} ${time(visit.exited_at)}`
-                      : t("stillThere")}{" "}
+                      : t("stillThere")}
+                    <RecordedBy user={visit.exited_by} />{" "}
                     ({duration(visit.dwell_seconds)})
                     {visit.stage_code === "xray_scan" && isEndorsement(visit.outcome) && (
                       <>
@@ -145,6 +147,17 @@ export function TimelinePage() {
       </ol>
       <p className="muted">{t("asOf", { time: time(timeline.as_of) })}</p>
     </section>
+  );
+}
+
+function RecordedBy({ user }: { user: string | null | undefined }) {
+  const { t } = useI18n();
+  if (!user) return null;
+  return (
+    <span className="muted">
+      {" "}
+      {t("recordedBy")} <bdi>{user}</bdi>
+    </span>
   );
 }
 

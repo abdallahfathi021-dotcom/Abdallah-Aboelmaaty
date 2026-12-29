@@ -1,20 +1,17 @@
 import { useCallback, useEffect } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { ApiError, getDepartmentAlerts, getDepartmentBoard } from "../api/client";
-import { LANES, type Lane } from "../api/types";
+import { parseLane } from "../api/types";
 import { useApi } from "../api/useApi";
 import { AlertsPanel } from "../components/AlertsPanel";
 import { LaneBadge } from "../components/LaneBadge";
+import { LaneFilter } from "../components/LaneFilter";
 import { ErrorMessage, Loading } from "../components/Status";
 import { formatDateTime, formatDay, formatDuration } from "../format";
 import { useI18n } from "../i18n/context";
 
 // Boards are left open on a screen, so they refresh themselves.
 export const BOARD_REFRESH_MS = 60_000;
-
-function parseLane(value: string | null): Lane | undefined {
-  return LANES.find((lane) => lane === value);
-}
 
 export function DepartmentBoardPage() {
   const { t, locale, name } = useI18n();
@@ -28,7 +25,7 @@ export function DepartmentBoardPage() {
     `${code}|${lane ?? ""}|${day ?? ""}`,
   );
 
-  // Loaded on their own: the board is open to everyone, the alerts are not.
+  // Loaded on their own: every user sees the board, but not everyone the alerts.
   const [alerts, reloadAlerts] = useApi((signal) => getDepartmentAlerts(code, signal), code);
 
   const refresh = useCallback(() => {
@@ -82,17 +79,7 @@ export function DepartmentBoardPage() {
       <AlertsPanel state={alerts} stageNames={stageNames} asOf={board.as_of} />
 
       <form className="filters" onSubmit={(event) => event.preventDefault()}>
-        <label>
-          {t("filterLane")}
-          <select value={lane ?? ""} onChange={(event) => setFilter("lane", event.target.value)}>
-            <option value="">{t("filterAllLanes")}</option>
-            {LANES.map((value) => (
-              <option key={value} value={value}>
-                {t(`lane_${value}`)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <LaneFilter lane={lane} onChange={(value) => setFilter("lane", value)} />
         <label>
           {t("filterDay")}
           <input

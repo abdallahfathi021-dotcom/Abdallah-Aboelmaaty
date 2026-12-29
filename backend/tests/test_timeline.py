@@ -1,5 +1,8 @@
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
+
+from app.models import StageEvent
 from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
@@ -97,3 +100,29 @@ def test_timeline_shows_the_xray_endorsement_and_holds(client):
     assert [v["after_xray"] for v in inspections] == [None, "suspicion"]
     # Back in inspection but not finished: release still waits.
     assert timeline["return_inspection_pending"] == "suspicion"
+
+
+def test_timeline_names_who_recorded_each_entry_and_exit(client, as_user, session):
+    shipment = create_shipment(client)
+    set_lane(client, shipment["id"], "red")
+    number = create_container(client, shipment_id=shipment["id"])["number"]
+    inspection = as_user("department", "customs_inspection")
+    xray = as_user("department", "customs_xray")
+    assert record(inspection, number, "physical_inspection", "enter", at(1)).is_success
+    assert record(inspection, number, "physical_inspection", "exit", at(3)).is_success
+    assert start_scan(xray, number, at(5), queued_at=at(4)).is_success
+
+    # As if the inspection entry were from before logins existed.
+    entry = session.scalar(select(StageEvent).order_by(StageEvent.id).limit(1))
+    entry.recorded_by = None
+    session.commit()
+
+    names = {c: c.get("/auth/me").json()["username"] for c in (inspection, xray)}
+    timeline = inspection.get(f"/containers/{number}/timeline").json()
+    assert [(v["stage_code"], v["entered_by"], v["exited_by"]) for v in timeline["visits"]] == [
+        ("physical_inspection", None, names[inspection]),
+        # Starting the scan also ended the wait in the queue.
+        ("xray_queue", names[xray], names[xray]),
+        ("xray_scan", names[xray], None),
+    ]
+    assert timeline["current"][0]["entered_by"] == names[xray]

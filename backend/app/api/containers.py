@@ -187,9 +187,8 @@ def record_stage_event(
     return event
 
 
-@router.get("/containers/{number}/events", response_model=list[StageEventOut])
-def list_stage_events(number: str, session: SessionDep) -> list[StageEvent]:
-    container = get_container_or_404(session, number)
+def _container_events(session: SessionDep, container: Container) -> list[StageEvent]:
+    """The container's event log in order, with each event's stage and author."""
     query = (
         select(StageEvent)
         .where(StageEvent.container_id == container.id)
@@ -202,6 +201,11 @@ def list_stage_events(number: str, session: SessionDep) -> list[StageEvent]:
     return list(session.scalars(query))
 
 
+@router.get("/containers/{number}/events", response_model=list[StageEventOut])
+def list_stage_events(number: str, session: SessionDep) -> list[StageEvent]:
+    return _container_events(session, get_container_or_404(session, number))
+
+
 @router.get("/containers/{number}/timeline", response_model=TimelineOut)
 def get_timeline(number: str, session: SessionDep) -> TimelineOut:
     """Where the container is now, and how long it spent in each stage."""
@@ -210,7 +214,8 @@ def get_timeline(number: str, session: SessionDep) -> TimelineOut:
         s.code: s for s in session.scalars(select(Stage).options(selectinload(Stage.department)))
     }
     events = [
-        LoggedEvent(e.stage.code, e.event_type, e.occurred_at, e.outcome) for e in container.events
+        LoggedEvent(e.stage.code, e.event_type, e.occurred_at, e.outcome, e.recorded_by_username)
+        for e in _container_events(session, container)
     ]
     timeline = build_timeline(events, now=datetime.now(UTC))
     endorsements = [x for x in map(xray_endorsement, events) if x is not None]
@@ -238,6 +243,8 @@ def get_timeline(number: str, session: SessionDep) -> TimelineOut:
             is_open=visit.is_open,
             dwell_seconds=int(visit.dwell(end).total_seconds()),
             outcome=visit.outcome,
+            entered_by=visit.entered_by,
+            exited_by=visit.exited_by,
             after_xray=(
                 return_after_xray(events, visit.entered_at)
                 if visit.stage_code == INSPECTION_STAGE

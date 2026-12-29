@@ -1,6 +1,6 @@
 // Synthetic reference data shaped like GET /stages. Names follow the study's
 // stage list; container numbers use the made-up owner code ZZZU.
-import type { Department, Stage } from "../api/types";
+import type { Department, Stage, User } from "../api/types";
 
 type Row = [number, string, string, string, string, string, string, boolean];
 
@@ -23,3 +23,7 @@ export const STAGES: Stage[] = ROWS.map(
 );
 
 export const CONTAINER = "ZZZU0000010";
+
+// Made-up users, one per role.
+export const XRAY_USER: User = { id: 1, username: "test-xray", full_name: null, role: "department", department_code: "customs_xray" };
+export const SUPERVISOR: User = { id: 2, username: "test-supervisor", full_name: "Test Supervisor", role: "supervisor", department_code: null };

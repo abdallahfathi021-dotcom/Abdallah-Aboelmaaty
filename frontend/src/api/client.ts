@@ -1,10 +1,13 @@
+import { getSession, sessionRefused } from "../auth/session";
 import type {
   Alert,
   AlertSummary,
   Container,
   Department,
   DepartmentBoard,
+  KpiReport,
   Lane,
+  LoginResult,
   Stage,
   Timeline,
 } from "./types";
@@ -24,12 +27,23 @@ export class ApiError extends Error {
   }
 }
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+/** Sends a request, signed in with `token` if there is one, and throws ApiError if refused. */
+async function send(
+  path: string,
+  init: RequestInit & { headers?: Record<string, string> },
+  token: string | undefined,
+): Promise<Response> {
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: { Accept: "application/json" },
-    signal,
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...init.headers,
+      ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
+    },
   });
   if (!response.ok) {
+    // Expired, revoked, or the account changed: back to the login page.
+    if (response.status === 401 && token !== undefined) sessionRefused(token);
     let message = response.statusText;
     try {
       const body: unknown = await response.json();
@@ -41,7 +55,27 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     }
     throw new ApiError(response.status, message);
   }
+  return response;
+}
+
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await send(path, { signal }, getSession()?.token);
   return (await response.json()) as T;
+}
+
+export async function login(username: string, password: string): Promise<LoginResult> {
+  const init = {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  };
+  const response = await send("/auth/login", init, undefined);
+  return (await response.json()) as LoginResult;
+}
+
+/** Revokes the token on the server. */
+export async function logout(token: string): Promise<void> {
+  await send("/auth/logout", { method: "POST" }, token);
 }
 
 export function getStages(signal?: AbortSignal): Promise<Stage[]> {
@@ -79,7 +113,7 @@ export interface DepartmentAlerts {
   alerts: Alert[];
 }
 
-/** Open alerts of a department. Needs a login: 401 or 403 for anyone else. */
+/** Open alerts of a department: 403 for users of another department. */
 export async function getDepartmentAlerts(
   code: string,
   signal?: AbortSignal,
@@ -107,4 +141,23 @@ export function getDepartmentBoard(
   if (filters.day) params.set("day", filters.day);
   const query = params.size > 0 ? `?${params.toString()}` : "";
   return getJson(`/departments/${encodeURIComponent(code)}/containers${query}`, signal);
+}
+
+export interface ReportFilters {
+  start?: string;
+  end?: string;
+  lane?: Lane;
+}
+
+/** Release time KPIs. For supervisors and admins: 403 for anyone else. */
+export function getReleaseTimes(
+  { start, end, lane }: ReportFilters,
+  signal?: AbortSignal,
+): Promise<KpiReport> {
+  const params = new URLSearchParams();
+  if (start) params.set("start", start);
+  if (end) params.set("end", end);
+  if (lane) params.set("lane", lane);
+  const query = params.size > 0 ? `?${params.toString()}` : "";
+  return getJson(`/kpis/release-times${query}`, signal);
 }

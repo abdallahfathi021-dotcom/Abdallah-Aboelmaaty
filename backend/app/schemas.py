@@ -290,6 +290,9 @@ class StageVisitOut(BaseModel):
     # A physical inspection visit that is a return after an X-ray endorsed
     # densities or suspicion; None for the first inspection.
     after_xray: XrayEndorsement | None = None
+    # Usernames; empty for events from before logins and from the demo loader.
+    entered_by: str | None = None
+    exited_by: str | None = None
 
 
 class StageTotalOut(BaseModel):

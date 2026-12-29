@@ -83,6 +83,8 @@ jobs:
       COMPOSE_FILE: docker-compose.prod.yml
       # Only for this throwaway database.
       POSTGRES_PASSWORD: test-only-password
+      CHECK_USERNAME: ci-check
+      CHECK_PASSWORD: test-only-password
     steps:
       - uses: actions/checkout@v5
       - name: Lint the check script
@@ -91,6 +93,10 @@ jobs:
         run: docker compose build
       - name: Start
         run: docker compose up -d --wait --wait-timeout 120
+      - name: Create a user for the check
+        run: |
+          echo "$CHECK_PASSWORD" | docker compose exec -T api \
+            python -m app.create_user "$CHECK_USERNAME" --role supervisor --password-stdin
       - name: Check
         run: python3 scripts/check_deployment.py http://localhost:8080
       - name: Logs

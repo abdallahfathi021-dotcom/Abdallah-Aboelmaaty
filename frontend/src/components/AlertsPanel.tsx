@@ -19,8 +19,8 @@ export function AlertsPanel({ state, stageNames, asOf }: Props) {
 
   if (state.status === "error") {
     const { error } = state;
-    const needsLogin = error instanceof ApiError && (error.status === 401 || error.status === 403);
-    return <p className="muted">{t(needsLogin ? "alertsNeedLogin" : "alertsError")}</p>;
+    const refused = error instanceof ApiError && error.status === 403;
+    return <p className="muted">{t(refused ? "alertsRefused" : "alertsError")}</p>;
   }
 
   function describe(alert: Alert): string {

@@ -5,6 +5,25 @@ export type Lane = "green" | "blue" | "yellow" | "red";
 
 export const LANES: readonly Lane[] = ["green", "blue", "yellow", "red"];
 
+export function parseLane(value: string | null): Lane | undefined {
+  return LANES.find((lane) => lane === value);
+}
+
+export interface User {
+  id: number;
+  username: string;
+  full_name: string | null;
+  role: "department" | "supervisor" | "admin";
+  // Only department users have one.
+  department_code: string | null;
+}
+
+export interface LoginResult {
+  access_token: string;
+  expires_at: string;
+  user: User;
+}
+
 // What the X-ray specialist writes on the image, recorded on the scan's exit.
 export type XrayEndorsement = "no_notes" | "densities" | "suspicion";
 
@@ -77,6 +96,9 @@ export interface StageVisit {
   outcome?: string | null;
   // Set on a physical inspection visit that is a return after X-ray.
   after_xray?: XrayEndorsement | null;
+  // Usernames of who recorded the entry and the exit, where known.
+  entered_by?: string | null;
+  exited_by?: string | null;
 }
 
 export interface StageTotal {
@@ -157,4 +179,54 @@ export interface DepartmentBoard {
   stages: BoardStage[];
   total_containers: number;
   containers: BoardContainer[];
+}
+
+// Times in seconds, null when nothing was measured.
+export interface KpiSummary {
+  count: number;
+  median_seconds: number | null;
+  p90_seconds: number | null;
+}
+
+export interface KpiReport {
+  start: string;
+  end: string;
+  timezone: string;
+  lane: Lane | null;
+  as_of: string;
+  total_release: KpiSummary;
+  customs_release: KpiSummary;
+  post_release: KpiSummary;
+  waiting: KpiSummary;
+  stages: {
+    stage_code: string;
+    stage_name: string;
+    stage_name_ar: string;
+    department_code: string;
+    target_minutes: number | null;
+    visits: KpiSummary;
+    over_target_now: number;
+  }[];
+  departments: {
+    department_code: string;
+    department_name: string;
+    department_name_ar: string;
+    visits: KpiSummary;
+    over_target_now: number;
+  }[];
+  agencies: {
+    agency_code: string;
+    agency_name: string;
+    agency_name_ar: string;
+    reviews: KpiSummary;
+    pending_now: number;
+  }[];
+  lanes: {
+    // null for containers whose lane was never recorded.
+    lane: Lane | null;
+    containers: number;
+    share: number;
+    total_release: KpiSummary;
+  }[];
+  over_target_now: number;
 }

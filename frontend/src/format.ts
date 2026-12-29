@@ -50,3 +50,8 @@ export function formatDay(day: string, locale: string): string {
     new Date(`${day}T12:00:00Z`),
   );
 }
+
+/** A share between 0 and 1, as a percentage: 0.125 is "12.5%". */
+export function formatShare(share: number, locale: string): string {
+  return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(share);
+}
