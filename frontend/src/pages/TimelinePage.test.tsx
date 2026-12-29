@@ -92,6 +92,22 @@ describe("TimelinePage", () => {
     expect(xray).toHaveTextContent("still there");
   });
 
+  it("names who recorded an entry and an exit, where known", async () => {
+    const [inspection, xray] = IN_XRAY.visits as [StageVisit, StageVisit];
+    mockTimeline({
+      ...IN_XRAY,
+      visits: [
+        { ...inspection, entered_by: null, exited_by: "test-inspector" },
+        { ...xray, entered_by: "test-xray", exited_by: null },
+      ],
+    });
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+
+    const visits = (await screen.findAllByText(/^Entered/)).map((li) => li.textContent);
+    expect(visits[0]).toMatch(/Entered 1 Mar 2026, 08:00 – Left 1 Mar 2026, 14:00 by test-inspector/);
+    expect(visits[1]).toMatch(/Entered 1 Mar 2026, 15:00 by test-xray – still there \(3 hrs?\)/);
+  });
+
   it("says when the container is between stages", async () => {
     mockTimeline({ ...IN_XRAY, current: [] });
     renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
