@@ -204,7 +204,7 @@ The web app is then at http://localhost:8080 and the interactive API docs at htt
 | GET | `/departments/{code}/containers` | Department dashboard: containers in its stages now, oldest first, and counts per stage |
 | GET | `/alerts` | Delay alerts, filtered by department, status and kind |
 | GET | `/alerts/summary` | How many alerts are open now, in total and per kind |
-| GET | `/kpis/release-times`, `/kpis/release-times.csv` | Release-time KPIs for a date range, by stage, department, regulatory agency and lane |
+| GET | `/kpis/release-times`, `/kpis/release-times.csv` | Release-time KPIs for a date range, by stage, department, regulatory agency and lane, and the X-ray hit rate |
 
 Example: an X-ray unit user signs in and records that a container is waiting for the scanner.
 
@@ -229,6 +229,7 @@ The rules follow Damietta's order (see the study, stage 7):
 - **Queue, then scan.** The wait for the scanner and the scan are separate stages. Record `enter` on `xray_queue` when the container starts waiting, and `enter` on `xray_scan` when the scan starts: that also records the exit from the queue at the same moment. Every scan, a repeat scan included, needs its own queue entry; with no wait at all, use the same time for both. A container that leaves the queue without a scan (the scanner is down, for example) is recorded with `exit` on `xray_queue`.
 - **Endorsement on the scan.** The X-ray exit must carry the specialist's endorsement as `outcome`: `no_notes` (لا ملاحظات), `densities` (كثافات) or `suspicion` (اشتباه).
 - **Return to inspection.** After `densities` or `suspicion`, `customs_release` is refused until the container has gone back to physical inspection and left it again.
+- **Result of the return.** The exit of that return inspection must carry what it found as `outcome`: `violation_found` (وُجدت مخالفة) or `no_violation_found` (لم توجد مخالفة). A violation counts whether or not a seizure report was written. The first inspection, before the scan, needs no result.
 - **Suspicion hold.** A `suspicion` exit must also carry `report_number` and `memo_number` (the report and the suspicion memo). It opens a hold raised by the X-ray unit and handed to the movement officer, and `customs_release` is refused while the hold is open. The movement officer and the case committee lift it with `POST /holds/{id}/close` once the container has been brought back to physical inspection; the inspection unit, a supervisor or an admin records that.
 
 ```bash
@@ -395,6 +396,7 @@ curl -X PUT localhost:8000/shipments/1/contacts/broker \
 | `stages`, `departments` | entry into a stage | exit from it, one value per visit | the exit |
 
 - `lanes`: for the containers that gated out in the period, how many were in each lane, their share, and their total release time. `lane: null` means no lane was recorded.
+- `xray_hits`: how often an X-ray endorsement was right. For `suspicion` and `densities` separately: `checked` (return inspections that ended in the period with a result), `violations` (those that found one) and `rate` (violations / checked, `null` when nothing was checked). The hit rate of the X-ray unit is the `suspicion` line; `densities` only means the image was unclear. `without_result` counts returns from before the result was required; they are left out of the rate, not counted as misses. In the CSV the rate is in the `share` column.
 - `over_target_now`: how many containers are in a stage longer than its target right now, per stage, per department and in total. It is a snapshot at the time of the request, not part of the period.
 - `agencies`: the time of each regulatory agency, and `pending_now`, how many reviews wait for its decision at the time of the request. Agencies work in parallel, so their times overlap: compare them, do not add them up.
 - Query parameters: `start` and `end` are port days, both included (default: the seven days up to today; at most 366 days). `lane` limits the whole report to one lane.
