@@ -80,11 +80,40 @@ def test_writes_need_a_login(anon_client):
     assert anon_client.patch("/stages/xray_scan", json={"target_minutes": 240}).status_code == 401
 
 
-def test_reading_the_path_stays_open(anon_client, red_container):
-    # The frontend has no login page yet, so the read-only views stay open.
-    assert anon_client.get("/stages").status_code == 200
-    assert anon_client.get(f"/containers/{red_container}/timeline").status_code == 200
-    assert anon_client.get("/departments/customs_xray/containers").status_code == 200
+# Besides the API docs, the only endpoints that answer someone who is not signed in.
+OPEN_ENDPOINTS = {("GET", "/health"), ("POST", "/auth/login")}
+
+
+def test_every_other_endpoint_needs_a_login(anon_client):
+    # From the API schema, so an endpoint added later is checked too.
+    paths = anon_client.get("/openapi.json").json()["paths"]
+    endpoints = {(method.upper(), path) for path, item in paths.items() for method in item}
+    assert endpoints > OPEN_ENDPOINTS
+    answered = {
+        (method, path)
+        for method, path in endpoints - OPEN_ENDPOINTS
+        if anon_client.request(method, path.replace("{", "").replace("}", "")).status_code != 401
+    }
+    assert answered == set()
+
+
+@pytest.mark.parametrize(
+    ("role", "department"),
+    [("department", "port_authority"), ("supervisor", None), ("admin", None)],
+)
+def test_any_role_reads_the_whole_path(as_user, red_container, role, department):
+    user = as_user(role, department)
+    for path in (
+        "/stages",
+        "/departments",
+        "/containers",
+        f"/containers/{red_container}/events",
+        f"/containers/{red_container}/timeline",
+        "/departments/customs_xray/containers",
+        "/holds",
+        "/agency-reviews",
+    ):
+        assert user.get(path).status_code == 200, path
 
 
 def test_department_users_register_shipments_and_containers(as_user):

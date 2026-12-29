@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from app.api import (
     agency_reviews,
@@ -13,6 +13,7 @@ from app.api import (
     shipments,
     users,
 )
+from app.api.deps import get_current_user
 from app.config import get_settings
 
 
@@ -21,15 +22,18 @@ def create_app() -> FastAPI:
     app = FastAPI(title=settings.app_name, version="0.1.0")
     app.include_router(health.router)
     app.include_router(auth.router)
-    app.include_router(reference.router)
-    app.include_router(shipments.router)
-    app.include_router(containers.router)
-    app.include_router(holds.router)
-    app.include_router(agency_reviews.router)
-    app.include_router(boards.router)
-    app.include_router(alerts.router)
-    app.include_router(kpis.router)
-    app.include_router(users.router)
+    # Everything else needs a login, reading included. It is set here rather than
+    # on each endpoint, so a new one cannot be left open by accident.
+    signed_in = [Depends(get_current_user)]
+    app.include_router(reference.router, dependencies=signed_in)
+    app.include_router(shipments.router, dependencies=signed_in)
+    app.include_router(containers.router, dependencies=signed_in)
+    app.include_router(holds.router, dependencies=signed_in)
+    app.include_router(agency_reviews.router, dependencies=signed_in)
+    app.include_router(boards.router, dependencies=signed_in)
+    app.include_router(alerts.router, dependencies=signed_in)
+    app.include_router(kpis.router, dependencies=signed_in)
+    app.include_router(users.router, dependencies=signed_in)
     return app
 
 
