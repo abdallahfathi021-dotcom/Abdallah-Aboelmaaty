@@ -281,8 +281,9 @@ function Holds({ holds }: { holds: Hold[] }) {
             </div>
             {hold.closed_at && (
               <div className="muted">
-                {t("holdClosedBy", {
+                {t(hold.committee_head ? "holdClosedBy" : "holdClosedByOfficer", {
                   time: time(hold.closed_at),
+                  head: hold.committee_head ?? "",
                   officer: hold.movement_officer ?? "",
                   committee: (hold.committee_members ?? []).join("، "),
                 })}

@@ -146,6 +146,29 @@ function ReportTables({ report }: { report: KpiReport }) {
         </tbody>
       </table>
 
+      <h2>{t("reportXray")}</h2>
+      <p className="muted">{t("reportXrayHelp")}</p>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{t("xrayEndorsement")}</th>
+            <th scope="col">{t("reportChecked")}</th>
+            <th scope="col">{t("reportViolations")}</th>
+            <th scope="col">{t("reportRate")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {report.xray_hits.map((row) => (
+            <tr key={row.endorsement}>
+              <th scope="row">{t(`xray_${row.endorsement}`)}</th>
+              <td>{row.checked}</td>
+              <td>{row.violations}</td>
+              <td>{row.rate === null ? "–" : formatShare(row.rate, locale)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
       <h2>{t("reportLanes")}</h2>
       <table>
         <thead>
