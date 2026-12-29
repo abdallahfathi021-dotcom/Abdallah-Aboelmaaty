@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { logout } from "../api/client";
-import { clearSession, useSession } from "../auth/session";
+import { clearSession, seesReports, useSession } from "../auth/session";
 import { useI18n } from "../i18n/context";
 import { LoginPage } from "../pages/LoginPage";
 
@@ -37,6 +37,9 @@ export function Layout() {
               <NavLink to="/departments" end={session.user.department_code !== null}>
                 {t("navDepartments")}
               </NavLink>
+              {seesReports(session.user) && (
+                <NavLink to="/release-times">{t("navReleaseTimes")}</NavLink>
+              )}
             </>
           )}
         </nav>

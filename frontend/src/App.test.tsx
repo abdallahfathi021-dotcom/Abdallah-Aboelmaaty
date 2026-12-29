@@ -134,3 +134,24 @@ describe("the end of a login", () => {
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeVisible();
   });
 });
+
+describe("the menu", () => {
+  it("links a department user to their own board, and not to the reports", () => {
+    startSession({ token: "token-1", user: XRAY_USER });
+    renderApp();
+    expect(screen.getByRole("link", { name: "My department" })).toHaveAttribute(
+      "href",
+      "/departments/customs_xray",
+    );
+    expect(screen.queryByRole("link", { name: "Release times" })).toBeNull();
+    expect(screen.getByText("test-xray")).toBeVisible();
+  });
+
+  it("links a supervisor to the reports", () => {
+    startSession({ token: "token-1", user: SUPERVISOR });
+    renderApp();
+    expect(screen.getByRole("link", { name: "Release times" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "My department" })).toBeNull();
+    expect(screen.getByText("Test Supervisor")).toBeVisible();
+  });
+});
