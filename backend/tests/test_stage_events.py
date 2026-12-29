@@ -115,7 +115,12 @@ def test_xray_exit_records_the_endorsement(client):
     assert response.status_code == 409
     assert "back to physical inspection" in response.json()["detail"]
     assert record(client, number, "physical_inspection", "enter", hours(4)).status_code == 201
-    assert record(client, number, "physical_inspection", "exit", hours(5)).status_code == 201
+    assert (
+        record(
+            client, number, "physical_inspection", "exit", hours(5), outcome="no_violation_found"
+        ).status_code
+        == 201
+    )
     assert record(client, number, "customs_release", "enter", hours(6)).status_code == 201
 
 

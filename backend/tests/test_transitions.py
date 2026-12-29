@@ -7,6 +7,7 @@ from app.transitions import (
     LoggedEvent,
     TransitionError,
     ends_xray_queue,
+    finished_returns,
     open_stages,
     pending_return_inspection,
     return_after_xray,
@@ -201,7 +202,13 @@ def test_release_waits_for_the_return_to_inspection(endorsement):
     with pytest.raises(TransitionError, match="back to physical inspection"):
         check(history, ev("customs_release", ENTER, 6))
 
-    history.append(ev("physical_inspection", EXIT, 7))
+    with pytest.raises(TransitionError, match="needs a result"):
+        check(history, ev("physical_inspection", EXIT, 7))
+    with pytest.raises(TransitionError, match="needs a result"):
+        check(history, ev("physical_inspection", EXIT, 7, "opened"))
+    left = ev("physical_inspection", EXIT, 7, "no_violation_found")
+    check(history, left)
+    history.append(left)
     assert pending_return_inspection(history) is None
     check(history, ev("customs_release", ENTER, 8))
 
@@ -239,3 +246,25 @@ def test_return_after_xray_names_the_endorsement():
     assert return_after_xray(history, T0 + timedelta(hours=5)) == "suspicion"
     clean = scanned("no_notes")
     assert return_after_xray(clean, T0 + timedelta(hours=5)) is None
+
+
+def test_first_inspection_needs_no_result():
+    check(INSPECTED[:1], INSPECTED[1])
+
+
+def test_inspection_after_a_clean_image_needs_no_result():
+    history = [*scanned("no_notes"), ev("physical_inspection", ENTER, 5)]
+    check(history, ev("physical_inspection", EXIT, 6))
+
+
+def test_one_endorsement_gives_one_return():
+    first = ev("physical_inspection", EXIT, 6, "violation_found")
+    history = [
+        *scanned("suspicion"),
+        ev("physical_inspection", ENTER, 5),
+        first,
+        ev("physical_inspection", ENTER, 7),
+    ]
+    check(history, ev("physical_inspection", EXIT, 8))
+    history.append(ev("physical_inspection", EXIT, 8))
+    assert list(finished_returns(history)) == [("suspicion", first)]

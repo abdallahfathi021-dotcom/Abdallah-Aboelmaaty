@@ -56,6 +56,17 @@ class XrayEndorsement(enum.StrEnum):
         return self is not XrayEndorsement.NO_NOTES
 
 
+class InspectionResult(enum.StrEnum):
+    """What a return inspection after X-ray found, recorded on that visit's exit.
+
+    A violation is anything found that breaks the declaration or the rules; a
+    seizure report is not needed for it to count.
+    """
+
+    VIOLATION_FOUND = "violation_found"  # وُجدت مخالفة
+    NO_VIOLATION_FOUND = "no_violation_found"  # لم توجد مخالفة
+
+
 class HoldReason(enum.StrEnum):
     XRAY_SUSPICION = "xray_suspicion"
 
