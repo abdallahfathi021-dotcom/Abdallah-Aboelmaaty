@@ -4,9 +4,9 @@ import csv
 import io
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
-from app.models import Stage
+from app.models import Container, Stage, StageEvent
 from tests.helpers import create_container, create_shipment, record, set_lane
 
 # 1 March 2026, 10:00 at the port (Cairo, UTC+2).
@@ -226,3 +226,59 @@ def test_time_per_regulatory_agency(client):
     text = client.get("/kpis/release-times.csv", params=PERIOD).text
     assert "agency,goeic,2,,15.000,19.000\n" in text
     assert "agency_pending_now,nfsa,1,,,\n" in text
+
+
+def returned(client, endorsement: str, result: str, lane: str = "red") -> str:
+    """A container sent back by the X-ray, whose return inspection found ``result``."""
+    number = container(client, lane)
+    through(client, number, "physical_inspection", 0, 1)
+    through(client, number, "xray_queue", 2, 2)
+    ok(record(client, number, "xray_scan", "enter", at(2)))
+    papers = {"report_number": "TEST-RPT", "memo_number": "TEST-MEMO"}
+    extra = papers if endorsement == "suspicion" else {}
+    ok(record(client, number, "xray_scan", "exit", at(3), outcome=endorsement, **extra))
+    ok(record(client, number, "physical_inspection", "enter", at(4)))
+    refused = record(client, number, "physical_inspection", "exit", at(5))
+    assert refused.status_code == 409
+    assert "needs a result" in refused.json()["detail"]
+    ok(record(client, number, "physical_inspection", "exit", at(5), outcome=result))
+    return number
+
+
+def test_xray_hit_rate(client, session):
+    empty = {"checked": 0, "violations": 0, "rate": None, "without_result": 0}
+    assert report(client)["xray_hits"] == [
+        {"endorsement": "suspicion"} | empty,
+        {"endorsement": "densities"} | empty,
+    ]
+    returned(client, "suspicion", "violation_found")
+    returned(client, "suspicion", "violation_found")
+    returned(client, "suspicion", "no_violation_found")
+    returned(client, "densities", "no_violation_found")
+    old = returned(client, "suspicion", "violation_found")
+    # As recorded before a result was required: left out, not a miss.
+    session.execute(
+        update(StageEvent)
+        .where(
+            StageEvent.outcome == "violation_found",
+            StageEvent.container_id
+            == select(Container.id).where(Container.number == old).scalar_subquery(),
+        )
+        .values(outcome=None)
+    )
+
+    suspicion, densities = report(client)["xray_hits"]
+    assert suspicion == {
+        "endorsement": "suspicion",
+        "checked": 3,
+        "violations": 2,
+        "rate": 0.6667,
+        "without_result": 1,
+    }
+    assert (densities["checked"], densities["rate"]) == (1, 0)
+    assert report(client, lane="green")["xray_hits"][0]["checked"] == 0
+
+    text = client.get("/kpis/release-times.csv", params=PERIOD).text
+    assert "xray_hit_rate,suspicion,3,0.6667,,\n" in text
+    assert "xray_hit_rate,densities,1,0.0000,,\n" in text
+    assert "xray_return_without_result,suspicion,1,,,\n" in text

@@ -36,9 +36,11 @@ from app.kpis import (
     DISCHARGE_STAGE,
     LANE_ORDER,
     RELEASE_STAGE,
+    RETURN_ENDORSEMENTS,
     LaneKpi,
     Report,
     Summary,
+    XrayHits,
 )
 from app.lanes import governing_lane, has_lane
 from app.models import (
@@ -47,11 +49,13 @@ from app.models import (
     Container,
     Declaration,
     EventType,
+    InspectionResult,
     Lane,
     Stage,
     StageEvent,
+    XrayEndorsement,
 )
-from app.transitions import FINAL_STAGE
+from app.transitions import FINAL_STAGE, INSPECTION_STAGE, XRAY_STAGE
 
 
 @dataclass(frozen=True)
@@ -328,6 +332,58 @@ def pending_agency_reviews(
         )
     counts = dict(session.execute(query).all())
     return {a.code: counts.get(a.id, 0) for a in agencies}
+
+
+def xray_hits(
+    session: Session, period: Period, stages: Sequence[Stage]
+) -> dict[XrayEndorsement, XrayHits]:
+    """The same as :func:`app.kpis.xray_hits`, for returns that ended in the period.
+
+    An inspection exit ends a return when the container's last event before it,
+    among endorsed scans and inspection exits, is a scan that sent it back.
+    """
+    stage_ids = {s.code: s.id for s in stages}
+    leave = aliased(StageEvent, name="leave")
+    earlier = aliased(StageEvent, name="earlier")
+    previous = (
+        select(earlier.stage_id, earlier.outcome)
+        .where(
+            earlier.container_id == leave.container_id,
+            earlier.event_type == EventType.EXIT,
+            or_(
+                earlier.stage_id == stage_ids[INSPECTION_STAGE],
+                and_(
+                    earlier.stage_id == stage_ids[XRAY_STAGE],
+                    earlier.outcome.in_([e.value for e in XrayEndorsement]),
+                ),
+            ),
+            tuple_(earlier.occurred_at, earlier.id) < tuple_(leave.occurred_at, leave.id),
+        )
+        .order_by(earlier.occurred_at.desc(), earlier.id.desc())
+        .limit(1)
+        .lateral("previous")
+    )
+    violations = func.count().filter(leave.outcome == InspectionResult.VIOLATION_FOUND.value)
+    clean = func.count().filter(leave.outcome == InspectionResult.NO_VIOLATION_FOUND.value)
+    query = (
+        select(previous.c.outcome, violations, clean, func.count() - violations - clean)
+        .select_from(leave)
+        .join(previous, true())
+        .where(
+            leave.stage_id == stage_ids[INSPECTION_STAGE],
+            leave.event_type == EventType.EXIT,
+            period.contains(leave.occurred_at),
+            previous.c.stage_id == stage_ids[XRAY_STAGE],
+            previous.c.outcome.in_([e.value for e in RETURN_ENDORSEMENTS]),
+        )
+        .group_by(previous.c.outcome)
+    )
+    if period.lane is not None:
+        query = query.join(Container, Container.id == leave.container_id).where(
+            has_lane(Container.shipment_id, period.lane)
+        )
+    found = {outcome: XrayHits(*counts) for outcome, *counts in session.execute(query)}
+    return {e: found.get(e.value, XrayHits()) for e in RETURN_ENDORSEMENTS}
 
 
 def over_target_counts(
