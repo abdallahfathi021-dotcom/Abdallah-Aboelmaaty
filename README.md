@@ -29,6 +29,7 @@ backend/
                         declarations, containers, stage events)
     transitions.py      rules checked before a stage event is accepted
     dwell.py            dwell and waiting time calculation
+    route.py            where a container came from and is expected next
     boards.py           department dashboards: open visits and daily counts
     holds.py            holds on release (X-ray suspicion): opening and closing
     agency_reviews.py   regulatory agencies: sample, decision, effect on release
@@ -115,8 +116,8 @@ Open http://localhost:5173. The dev server forwards `/api/...` to the backend, s
 
 - **Signing in**: every page asks for a login first, with the accounts from [Logins and roles](#logins-and-roles) (step 4 above creates the first admin), then opens the page that was asked for. The login lasts for the browser tab: it survives a reload, and is forgotten when the tab is closed, on **Sign out**, or when the server ends it, which brings the login page back.
 - **Find a container** (`/`): type a container number, or part of it (at least 3 letters or digits), such as the last digits from a phone call. A complete number is checked (ISO 6346 check digit) and opens its timeline; a part lists the first 20 matching containers.
-- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 14 stages in the port's order with the time spent in each visit and who recorded its entry and exit. Physical inspection and X-ray show as "not needed" for lanes other than red. The regulatory agencies that sampled the container are listed with each one's decision and time.
-- **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for its own users, supervisors and admins; others see a note there instead. **My department** in the menu opens the signed-in user's own board.
+- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, where it came from and where it is expected next, total and waiting time, and all 14 stages in the port's order with the time spent in each visit and who recorded its entry and exit. Physical inspection and X-ray show as "not needed" for lanes other than red. The regulatory agencies that sampled the container are listed with each one's decision and time.
+- **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, each with where it came from and where it is expected next, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for its own users, supervisors and admins; others see a note there instead. **My department** in the menu opens the signed-in user's own board.
 - **Release times** (`/release-times`, supervisors and admins): the [release-time KPIs](#release-time-kpis) of a period, in total and by stage, regulatory agency and lane.
 - **Arabic and English**: the button at the top switches language and direction (right to left in Arabic), and the choice is remembered in the browser. Stage and department names come from the API in both languages. Times are shown in the port's time zone (`VITE_PORT_TIMEZONE`, default `Africa/Cairo`), with Latin digits in both languages.
 
@@ -310,6 +311,8 @@ Accounts are disabled (`PATCH /users/{username}` with `{"is_active": false}`), n
 `GET /departments/{code}/containers` answers "what is waiting on us right now?" for one department. For example, `customs_inspection` sees the red-lane containers in physical inspection, and `customs_xray` sees those that have moved on to X-ray after inspection, with the queue and the scan as separate stages.
 
 - `containers`: the open stage visits, longest wait first, with lane, entry time, dwell so far, and `over_target` (`null` until the stage has a target time).
+  - `came_from`: the last stage it left before entering this one, with its department.
+  - `expected_next`: the next stage in the port's order that it has not visited, with its department. It is an expectation, not a rule: the red lane goes from inspection to the X-ray queue, the scan and the agencies, and after densities or a suspicion back to inspection; other lanes go straight to valuation, even if an agency has sampled the container. `null` at the end of the path, and while it depends on a lane not assigned yet. The container timeline has both fields too.
 - `stages`: per stage, how many containers are in it now, and how many entered and left during `day`.
 - Query parameters: `lane`, `shipment_id` (both also narrow the counts), `day` (`YYYY-MM-DD`, defaults to today at the port) and `limit`.
 
