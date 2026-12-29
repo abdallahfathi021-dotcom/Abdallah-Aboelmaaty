@@ -30,6 +30,7 @@ from app.models import (
     EventType,
     Hold,
     HoldReason,
+    InspectionResult,
     Lane,
     Shipment,
     ShipmentContact,
@@ -65,6 +66,8 @@ ENDORSEMENT_WEIGHTS = {
     XrayEndorsement.DENSITIES: 15,
     XrayEndorsement.SUSPICION: 10,
 }
+# How often the return inspection finds a violation in the demo; also made up.
+DEMO_VIOLATION_CHANCE = {XrayEndorsement.DENSITIES: 0.15, XrayEndorsement.SUSPICION: 0.6}
 DEMO_OFFICERS = ["Demo Officer 1", "Demo Officer 2"]  # made-up names
 DEMO_COMMITTEE = ["Demo Member A", "Demo Member B", "Demo Member C"]
 # How many agencies review a container in the demo, and how likely each number is.
@@ -170,8 +173,11 @@ def seed(
     return created
 
 
-def _steps(path: list[Stage], rng: random.Random) -> Iterator[tuple[Stage, XrayEndorsement | None]]:
-    """The stages to walk, with the X-ray endorsement on the scan.
+def _steps(path: list[Stage], rng: random.Random) -> Iterator[tuple[Stage, str | None]]:
+    """The stages to walk, with the outcome recorded on each exit, if any.
+
+    That is the X-ray endorsement on the scan, and the result of a return
+    inspection.
 
     After densities or suspicion the container goes back to physical
     inspection before carrying on along its path.
@@ -186,7 +192,11 @@ def _steps(path: list[Stage], rng: random.Random) -> Iterator[tuple[Stage, XrayE
         )[0]
         yield stage, endorsement
         if endorsement.needs_return_inspection and inspection is not None:
-            yield inspection, None
+            found = rng.random() < DEMO_VIOLATION_CHANCE[endorsement]
+            yield (
+                inspection,
+                InspectionResult.VIOLATION_FOUND if found else InspectionResult.NO_VIOLATION_FOUND,
+            )
 
 
 def _demo_reviews(
