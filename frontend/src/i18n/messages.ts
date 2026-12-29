@@ -130,6 +130,9 @@ const en = {
   holdRaised: "Raised {time}",
   holdClosedBy: "Closed {time} by movement officer {officer} and committee: {committee}",
   onHold: "On hold",
+  cameFrom: "Came from",
+  expectedNext: "Expected next",
+  nextUnknown: "Not known yet",
 
   agencyReviews: "Regulatory agencies",
   agencyReviewsHelp: "The agencies work in parallel. Release waits for all of them.",
@@ -270,6 +273,9 @@ const ar: Record<MessageKey, string> = {
   holdRaised: "بدأ {time}",
   holdClosedBy: "رُفع {time} بتوقيع مأمور الحركة {officer} واللجنة: {committee}",
   onHold: "موقوفة",
+  cameFrom: "قادمة من",
+  expectedNext: "المتوقع بعدها",
+  nextUnknown: "غير معروف بعد",
 
   agencyReviews: "الجهات الرقابية",
   agencyReviewsHelp: "الجهات تعمل بالتوازي، والإفراج ينتظر قرارها كلها.",

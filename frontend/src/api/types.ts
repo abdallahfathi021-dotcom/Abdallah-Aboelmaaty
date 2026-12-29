@@ -75,6 +75,9 @@ export interface Stage {
   red_lane_only: boolean;
 }
 
+// A stage before or after the current one, and whose it is.
+export type RouteStage = Pick<Stage, "code" | "name" | "name_ar" | "department">;
+
 export interface Container {
   id: number;
   number: string;
@@ -115,6 +118,9 @@ export interface Timeline {
   elapsed_seconds: number;
   waiting_seconds: number;
   current: StageVisit[];
+  came_from?: RouteStage | null;
+  // What the port's order suggests; null when unknown or at the end.
+  expected_next?: RouteStage | null;
   visits: StageVisit[];
   stage_totals: StageTotal[];
   xray_endorsement?: XrayEndorsement | null;
@@ -147,6 +153,8 @@ export interface BoardContainer {
   // In physical inspection: the X-ray endorsement that sent it back.
   after_xray?: XrayEndorsement | null;
   open_hold?: boolean;
+  came_from?: RouteStage | null;
+  expected_next?: RouteStage | null;
 }
 
 export interface Alert {

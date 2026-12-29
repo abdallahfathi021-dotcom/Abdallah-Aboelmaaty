@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { Alert, DepartmentBoard } from "../api/types";
-import { CONTAINER } from "../test/fixtures";
+import { CONTAINER, STAGES } from "../test/fixtures";
 import { mockApi, renderAt } from "../test/render";
 import { DepartmentBoardPage } from "./DepartmentBoardPage";
 
@@ -116,6 +116,29 @@ describe("DepartmentBoardPage", () => {
     expect(rows[0]).toHaveTextContent("X-ray queue");
     expect(rows[0]).not.toHaveClass("over-target");
     expect(rows[1]).toHaveTextContent(/X-ray scan.*7 mins?.*Over target/);
+  });
+
+  it("shows where each container came from and where it is expected next", async () => {
+    const stage = (code: string) => STAGES.find((s) => s.code === code)!;
+    const [first, second] = BOARD.containers;
+    const containers = [
+      { ...first!, came_from: stage("xray_queue"), expected_next: stage("gate_out") },
+      { ...second!, came_from: null, expected_next: null },
+    ];
+    mockApi({
+      "/departments/customs_xray/containers": { body: { ...BOARD, containers } },
+      ...NO_ALERTS,
+    });
+    renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
+
+    const rows = within(await screen.findByRole("table")).getAllByRole("row").slice(1);
+    const cells = rows.map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
+    expect(cells[0]!.slice(1, 4)).toEqual([
+      "X-ray queueCustoms: X-ray scanning",
+      "X-ray scan",
+      "Gate-outCustoms: exit gate",
+    ]);
+    expect(cells[1]!.slice(1, 4)).toEqual(["–", "X-ray scan", "Not known yet"]);
   });
 
   it("asks the API again when the lane filter changes", async () => {

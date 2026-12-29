@@ -3,6 +3,7 @@ import { ApiError, getStages, getTimeline } from "../api/client";
 import type { AgencyReview, Hold, Stage, StageVisit, XrayEndorsement } from "../api/types";
 import { useApi } from "../api/useApi";
 import { LaneBadge } from "../components/LaneBadge";
+import { RouteStageName } from "../components/RouteStageName";
 import { ErrorMessage, Loading } from "../components/Status";
 import { normalize } from "../containerNumber";
 import { formatDateTime, formatDuration } from "../format";
@@ -93,6 +94,22 @@ export function TimelinePage() {
           startedAt={timeline.started_at}
           stages={byCode}
         />
+        {timeline.started_at !== null && timeline.completed_at === null && (
+          <dl className="facts">
+            <div>
+              <dt>{t("cameFrom")}</dt>
+              <dd>
+                <RouteStageName stage={timeline.came_from} empty="–" />
+              </dd>
+            </div>
+            <div>
+              <dt>{t("expectedNext")}</dt>
+              <dd>
+                <RouteStageName stage={timeline.expected_next} empty={t("nextUnknown")} />
+              </dd>
+            </div>
+          </dl>
+        )}
       </div>
 
       {agencyReviews.length > 0 && (

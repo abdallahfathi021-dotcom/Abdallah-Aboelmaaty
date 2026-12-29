@@ -6,6 +6,7 @@ import { useApi } from "../api/useApi";
 import { AlertsPanel } from "../components/AlertsPanel";
 import { LaneBadge } from "../components/LaneBadge";
 import { LaneFilter } from "../components/LaneFilter";
+import { RouteStageName } from "../components/RouteStageName";
 import { ErrorMessage, Loading } from "../components/Status";
 import { formatDateTime, formatDay, formatDuration } from "../format";
 import { useI18n } from "../i18n/context";
@@ -130,7 +131,9 @@ export function DepartmentBoardPage() {
             <thead>
               <tr>
                 <th scope="col">{t("container")}</th>
+                <th scope="col">{t("cameFrom")}</th>
                 <th scope="col">{t("stage")}</th>
+                <th scope="col">{t("expectedNext")}</th>
                 <th scope="col">{t("lane")}</th>
                 <th scope="col">{t("entered")}</th>
                 <th scope="col">{t("dwell")}</th>
@@ -150,12 +153,18 @@ export function DepartmentBoardPage() {
                     {row.open_hold && <span className="tag tag-hold">{t("onHold")}</span>}
                   </td>
                   <td>
+                    <RouteStageName stage={row.came_from} empty="–" />
+                  </td>
+                  <td>
                     {stageNames.get(row.stage_code) ?? row.stage_code}
                     {row.after_xray && (
                       <div className="tag">
                         {t("returnAfterXray", { endorsement: t(`xray_${row.after_xray}`) })}
                       </div>
                     )}
+                  </td>
+                  <td>
+                    <RouteStageName stage={row.expected_next} empty={t("nextUnknown")} />
                   </td>
                   <td>
                     <LaneBadge lane={row.lane} />
