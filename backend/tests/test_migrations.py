@@ -214,3 +214,19 @@ def test_database_in_use_can_be_downgraded_to_base_and_upgraded_again(migrate):
     upgrade("head")
     assert stage_order(connection) == reference
     assert count(connection, "containers") == 0
+
+
+def test_old_holds_keep_the_movement_officer_and_new_ones_the_committee_head(migrate):
+    connection, upgrade, downgrade = migrate
+    fill_every_table(connection)
+    connection.execute(text("DELETE FROM holds WHERE closed_at IS NULL"))
+    signed = "SELECT count(*) FROM holds WHERE {} IS NOT NULL"
+    lifted = count(connection, "holds")
+    assert lifted > 0
+    assert connection.scalar(text(signed.format("committee_head"))) == lifted
+
+    downgrade("0013")
+    assert connection.scalar(text(signed.format("movement_officer"))) == lifted
+    upgrade("0014")
+    assert connection.scalar(text(signed.format("movement_officer"))) == lifted
+    assert connection.scalar(text(signed.format("committee_head"))) == 0

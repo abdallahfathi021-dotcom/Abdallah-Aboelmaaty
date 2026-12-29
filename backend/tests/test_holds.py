@@ -9,7 +9,7 @@ from tests.helpers import create_container, create_shipment, record, set_lane, s
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 PAPERS = {"report_number": "TEST-RPT-0001", "memo_number": "TEST-MEMO-0001"}
 SIGNATURES = {
-    "movement_officer": "Test Officer A",
+    "committee_head": "Test Head A",
     "committee_members": ["Test Member B", "Test Member C"],
 }
 
@@ -94,7 +94,8 @@ def test_open_hold_blocks_release_until_closed(client, scanned):
 
     closed = ok(close(client, hold["id"], 8.5, notes="Synthetic case, nothing found"))
     assert closed["status"] == "closed"
-    assert closed["movement_officer"] == "Test Officer A"
+    assert closed["committee_head"] == "Test Head A"
+    assert closed["movement_officer"] is None
     assert closed["committee_members"] == ["Test Member B", "Test Member C"]
     assert closed["closed_by"] is not None
 
@@ -126,7 +127,8 @@ def test_closing_time_is_checked(client, scanned):
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"movement_officer": "  "},
+        {"committee_head": "  "},
+        {"committee_head": None},
         {"committee_members": []},
         {"committee_members": ["Test Member B", ""]},
     ],
@@ -143,16 +145,25 @@ def test_who_may_close_a_hold(as_user, client, scanned):
     ok(record(client, scanned, "physical_inspection", "enter", at(6)))
     [hold] = client.get(f"/containers/{scanned}/holds").json()
 
-    assert close(as_user("department", "customs_xray"), hold["id"], 7).status_code == 403
-    assert close(as_user("department", "customs_release"), hold["id"], 7).status_code == 403
-    ok(close(as_user("department", "customs_inspection"), hold["id"], 7))
+    # Neither the inspection unit nor a supervisor decides; the committee does.
+    for user in [
+        as_user("department", "customs_xray"),
+        as_user("department", "customs_inspection"),
+        as_user("supervisor"),
+    ]:
+        assert close(user, hold["id"], 7).status_code == 403
+    committee = as_user("committee")
+    closed = ok(close(committee, hold["id"], 7))
+    assert closed["closed_by"] == committee.get("/auth/me").json()["username"]
 
 
-def test_supervisor_may_close_a_hold(as_user, client, scanned):
-    ok(suspicion(client, scanned))
-    ok(record(client, scanned, "physical_inspection", "enter", at(6)))
-    [hold] = client.get(f"/containers/{scanned}/holds").json()
-    ok(close(as_user("supervisor"), hold["id"], 7))
+def test_the_committee_only_lifts_holds(as_user, scanned):
+    committee = as_user("committee")
+    assert committee.get(f"/containers/{scanned}/timeline").status_code == 200
+    assert committee.get("/holds").status_code == 200
+    assert record(committee, scanned, "xray_scan", "exit", at(4)).status_code == 403
+    assert committee.get("/kpis/release-times").status_code == 403
+    assert committee.get("/alerts").status_code == 403
 
 
 def test_unknown_hold_is_404(client):

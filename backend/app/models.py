@@ -82,6 +82,7 @@ class UserRole(enum.StrEnum):
     """What a user account may do."""
 
     DEPARTMENT = "department"  # records events for its own department's stages
+    COMMITTEE = "committee"  # lifts X-ray suspicion holds, for the case committee
     SUPERVISOR = "supervisor"  # sees every alert and the KPI reports
     ADMIN = "admin"  # manages users, stages and targets
 
@@ -393,15 +394,15 @@ class Hold(Base):
     The first kind is an X-ray suspicion: the X-ray specialist endorses the
     image "suspicion", writes a report (محضر) and a suspicion memo (مذكرة
     اشتباه), and hands the case over to the movement officer (مأمور الحركة).
-    The container is brought down in the yard and opened, and the movement
-    officer closes the hold together with a committee formed for the case,
-    all of whom sign. Release is refused while a hold is open.
+    The container is brought down in the yard and opened, and a committee
+    formed for the case decides when the hold is lifted; its head and members
+    sign. The movement officer has no part in lifting it. Release is refused while a hold is open.
     """
 
     __tablename__ = "holds"
     __table_args__ = (
         CheckConstraint(
-            "(closed_at IS NULL) = (movement_officer IS NULL)"
+            "(closed_at IS NULL) = (coalesce(committee_head, movement_officer) IS NULL)"
             " AND (closed_at IS NULL) = (committee_members IS NULL)",
             name="closed_with_signatures",
         ),
@@ -421,8 +422,11 @@ class Hold(Base):
     raised_by_id: Mapped[int | None] = mapped_column("raised_by", ForeignKey("users.id"))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Names as signed on the closing record. Free text, synthetic in tests and demo.
-    movement_officer: Mapped[str | None] = mapped_column(String(200))
+    committee_head: Mapped[str | None] = mapped_column(String(200))
     committee_members: Mapped[list[str] | None] = mapped_column(JSONB)
+    # Only on holds lifted before migration 0014, when the movement officer
+    # signed instead of the committee's head.
+    movement_officer: Mapped[str | None] = mapped_column(String(200))
     close_notes: Mapped[str | None] = mapped_column(Text)
     closed_by_id: Mapped[int | None] = mapped_column("closed_by", ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

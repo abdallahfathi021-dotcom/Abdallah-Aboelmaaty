@@ -216,26 +216,28 @@ class HoldOut(ORMModel):
     raised_department_code: str
     raised_by: str | None = Field(validation_alias="raised_by_username")
     closed_at: datetime | None
-    movement_officer: str | None
+    committee_head: str | None
     committee_members: list[str] | None
+    # Only on holds lifted before the committee's head signed them.
+    movement_officer: str | None
     close_notes: str | None
     closed_by: str | None = Field(validation_alias="closed_by_username")
 
 
 class HoldClose(BaseModel):
-    """Lifting a hold: the movement officer and the committee sign."""
+    """Lifting a hold: the head and the members of the case committee sign."""
 
     closed_at: AwareDatetime
-    movement_officer: str = Field(min_length=1, max_length=200)
+    committee_head: str = Field(min_length=1, max_length=200)
     committee_members: list[str] = Field(min_length=1, max_length=20)
     notes: str | None = Field(default=None, max_length=2000)
 
-    @field_validator("movement_officer")
+    @field_validator("committee_head")
     @classmethod
     def not_blank(cls, value: str) -> str:
         value = value.strip()
         if not value:
-            raise ValueError("movement_officer is empty")
+            raise ValueError("committee_head is empty")
         return value
 
     @field_validator("committee_members")

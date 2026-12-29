@@ -52,7 +52,7 @@ def container_holds(number: str, session: SessionDep) -> list[Hold]:
 
 @router.post("/holds/{hold_id}/close", response_model=HoldOut)
 def close(hold_id: int, body: HoldClose, session: SessionDep, user: HoldCloser) -> Hold:
-    """Lift a hold with the movement officer's and the committee's signatures.
+    """Lift a hold with the signatures of the case committee's head and members.
 
     The container must have been brought back to physical inspection after
     the hold was raised. Once closed, customs release may go ahead.
@@ -65,7 +65,7 @@ def close(hold_id: int, body: HoldClose, session: SessionDep, user: HoldCloser) 
             session,
             hold,
             closed_at=body.closed_at,
-            movement_officer=body.movement_officer,
+            committee_head=body.committee_head,
             committee_members=body.committee_members,
             notes=body.notes,
             user=user,

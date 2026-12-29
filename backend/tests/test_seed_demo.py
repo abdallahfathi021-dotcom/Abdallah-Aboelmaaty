@@ -64,7 +64,7 @@ def test_demo_data_has_returns_to_inspection_and_suspicion_holds(session):
         assert hold.report_number.startswith("DEMO-")
         assert hold.raised_by_event.outcome == "suspicion"
         if hold.closed_at is not None:
-            assert hold.movement_officer and hold.committee_members
+            assert hold.committee_head and hold.committee_members
 
 
 def test_demo_agency_reviews_fit_the_agency_stage(session):
