@@ -58,12 +58,12 @@ function alertRequests(code: string, summary: unknown, list: unknown, status = 2
   };
 }
 
-const REFUSED = { detail: "not signed in, or the login has expired" };
-const NOT_SIGNED_IN = alertRequests("customs_xray", REFUSED, REFUSED, 401);
+const REFUSED = { detail: "you can see the alerts of customs_gate only" };
+const NO_ALERTS = alertRequests("customs_xray", REFUSED, REFUSED, 403);
 
 describe("DepartmentBoardPage", () => {
   it("shows stage counts and the containers waiting, longest first", async () => {
-    mockApi({ "/departments/customs_xray/containers": { body: BOARD }, ...NOT_SIGNED_IN });
+    mockApi({ "/departments/customs_xray/containers": { body: BOARD }, ...NO_ALERTS });
     renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
 
     expect(await screen.findByRole("heading", { name: "Customs: X-ray scanning" })).toBeVisible();
@@ -104,7 +104,7 @@ describe("DepartmentBoardPage", () => {
         { ...other!, dwell_seconds: 7 * 60, over_target: true },
       ],
     };
-    mockApi({ "/departments/customs_xray/containers": { body: board }, ...NOT_SIGNED_IN });
+    mockApi({ "/departments/customs_xray/containers": { body: board }, ...NO_ALERTS });
     renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
 
     const card = (name: string) => screen.getByRole("heading", { name }).closest("article")!;
@@ -122,7 +122,7 @@ describe("DepartmentBoardPage", () => {
     const fetchMock = mockApi({
       "/departments/customs_xray/containers": { body: BOARD },
       "/departments/customs_xray/containers?lane=red": { body: BOARD },
-      ...NOT_SIGNED_IN,
+      ...NO_ALERTS,
     });
     renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
 
@@ -138,7 +138,7 @@ describe("DepartmentBoardPage", () => {
       "/departments/customs_xray/containers": {
         body: { ...BOARD, total_containers: 0, containers: [] },
       },
-      ...NOT_SIGNED_IN,
+      ...NO_ALERTS,
     });
     renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
     expect(
@@ -162,7 +162,7 @@ describe("DepartmentBoardPage", () => {
     };
     mockApi({
       "/departments/customs_inspection/containers": { body: inspection },
-      ...alertRequests("customs_inspection", REFUSED, REFUSED, 401),
+      ...alertRequests("customs_inspection", REFUSED, REFUSED, 403),
     });
     renderAt("/departments/customs_inspection", "/departments/:code", <DepartmentBoardPage />);
 
@@ -232,7 +232,7 @@ describe("DepartmentBoardPage", () => {
   });
 
   it("still shows the board to someone who may not see the alerts", async () => {
-    mockApi({ "/departments/customs_xray/containers": { body: BOARD }, ...NOT_SIGNED_IN });
+    mockApi({ "/departments/customs_xray/containers": { body: BOARD }, ...NO_ALERTS });
     renderAt("/departments/customs_xray", "/departments/:code", <DepartmentBoardPage />);
 
     expect(await screen.findByText(/Open alerts are shown only to this department/)).toBeVisible();

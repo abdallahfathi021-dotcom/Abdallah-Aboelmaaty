@@ -2,12 +2,15 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
+import { startSession } from "../auth/session";
 import { Layout } from "../components/Layout";
+import { XRAY_USER } from "../test/fixtures";
 import { I18nProvider } from "./I18nProvider";
 
 describe("language switch", () => {
   it("switches to Arabic, right to left, and remembers it", async () => {
     window.localStorage.setItem("language", "en");
+    startSession({ token: "test-token", user: XRAY_USER });
     render(
       <I18nProvider>
         <MemoryRouter>
