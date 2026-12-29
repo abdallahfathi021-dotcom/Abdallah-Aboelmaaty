@@ -30,6 +30,8 @@ class LoggedEvent:
     event_type: EventType
     occurred_at: datetime
     outcome: str | None = None
+    # Username, for showing who recorded it. No rule depends on it.
+    recorded_by: str | None = None
 
 
 def open_stages(events: Iterable[LoggedEvent]) -> dict[str, datetime]:

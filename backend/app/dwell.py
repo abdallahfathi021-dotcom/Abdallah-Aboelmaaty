@@ -25,6 +25,9 @@ class StageVisit:
     # What the department recorded when the container left (the X-ray
     # endorsement, for a scan).
     outcome: str | None = None
+    # Who recorded the entry and the exit, where known.
+    entered_by: str | None = None
+    exited_by: str | None = None
 
     @property
     def is_open(self) -> bool:
@@ -52,16 +55,26 @@ class Timeline:
 def build_visits(events: Iterable[LoggedEvent]) -> list[StageVisit]:
     """Pair enter and exit events into visits, ordered by entry time."""
     visits: list[StageVisit] = []
-    open_since: dict[str, datetime] = {}
+    entries: dict[str, LoggedEvent] = {}
     for event in sorted(events, key=lambda e: e.occurred_at):
         if event.event_type is EventType.ENTER:
-            open_since.setdefault(event.stage_code, event.occurred_at)
-        elif event.stage_code in open_since:
-            entered_at = open_since.pop(event.stage_code)
+            entries.setdefault(event.stage_code, event)
+        elif event.stage_code in entries:
+            entry = entries.pop(event.stage_code)
             visits.append(
-                StageVisit(event.stage_code, entered_at, event.occurred_at, event.outcome)
+                StageVisit(
+                    event.stage_code,
+                    entry.occurred_at,
+                    event.occurred_at,
+                    event.outcome,
+                    entered_by=entry.recorded_by,
+                    exited_by=event.recorded_by,
+                )
             )
-    visits.extend(StageVisit(code, since, None) for code, since in open_since.items())
+    visits.extend(
+        StageVisit(code, entry.occurred_at, None, entered_by=entry.recorded_by)
+        for code, entry in entries.items()
+    )
     return sorted(visits, key=lambda v: v.entered_at)
 
 
