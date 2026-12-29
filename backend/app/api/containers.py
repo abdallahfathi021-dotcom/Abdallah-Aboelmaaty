@@ -12,11 +12,13 @@ from app.dwell import StageVisit, build_timeline
 from app.holds import has_open_hold, open_suspicion_hold
 from app.lanes import container_lane
 from app.models import Container, EventType, Hold, Shipment, Stage, StageEvent, UserRole
+from app.route import came_from, expected_next
 from app.schemas import (
     AgencyReviewOut,
     ContainerCreate,
     ContainerOut,
     HoldOut,
+    RouteStageOut,
     StageEventCreate,
     StageEventOut,
     StageTotalOut,
@@ -252,6 +254,20 @@ def get_timeline(number: str, session: SessionDep) -> TimelineOut:
             ),
         )
 
+    # Seen from the stage entered last, or left last when it is between stages.
+    before = after = None
+    if timeline.visits and timeline.completed_at is None:
+        if timeline.current:
+            latest = timeline.current[-1]
+            previous = came_from(timeline.visits, latest)
+        else:
+            latest = previous = max(timeline.visits, key=lambda v: (v.exited_at, v.entered_at))
+        before = stages[previous.stage_code] if previous else None
+        next_code = expected_next(
+            events, timeline.visits, stages.values(), container_lane(container), latest.stage_code
+        )
+        after = stages[next_code] if next_code else None
+
     totals = sorted(timeline.stage_totals.items(), key=lambda item: stages[item[0]].sequence)
     return TimelineOut(
         container_number=container.number,
@@ -261,6 +277,8 @@ def get_timeline(number: str, session: SessionDep) -> TimelineOut:
         elapsed_seconds=int(timeline.elapsed.total_seconds()),
         waiting_seconds=int(timeline.waiting.total_seconds()),
         current=[visit_out(v) for v in timeline.current],
+        came_from=RouteStageOut.model_validate(before) if before else None,
+        expected_next=RouteStageOut.model_validate(after) if after else None,
         visits=[visit_out(v) for v in timeline.visits],
         stage_totals=[
             StageTotalOut(

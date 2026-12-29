@@ -185,6 +185,11 @@ button:disabled {
   font-weight: 600;
 }
 
+.route-department {
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+
 .lane {
   display: inline-block;
   padding: 0.05rem 0.55rem;

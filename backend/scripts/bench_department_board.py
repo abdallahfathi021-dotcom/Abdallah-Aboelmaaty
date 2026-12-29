@@ -27,9 +27,13 @@ def main() -> None:
 
     from fastapi.testclient import TestClient
 
+    from app.api.deps import get_current_user
     from app.main import create_app
 
-    client = TestClient(create_app())
+    app = create_app()
+    # The board needs a login; the benchmark database has no users.
+    app.dependency_overrides[get_current_user] = lambda: None
+    client = TestClient(app)
     for code in DEPARTMENTS:
 
         def board(code: str = code) -> dict:
