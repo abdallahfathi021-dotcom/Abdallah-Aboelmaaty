@@ -17,7 +17,7 @@ The stages and the departments that own them come from the study in [`docs/conta
 
 ## Status
 
-Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now), delay alerts (over a stage's target time, or close to the end of free storage) shown on the department board and emailed to the department that owns the delay, the release-time KPI report and a React frontend (container timeline and department views, in Arabic and English) are in place too, and so are logins with department roles: each department records events only for its own stages. Next milestones are tracked as GitHub issues.
+Milestone 1 (backend foundation) is in place: data model, migrations, an API to register containers and record stage transitions, dwell-time calculation, tests and CI. The department dashboard API (which containers are in each department's stages right now), delay alerts (over a stage's target time, or close to the end of free storage) shown on the department board and emailed to the department that owns the delay, the release-time KPI report and a React frontend (container timeline and department views, in Arabic and English) are in place too, and so are logins with department roles: everyone signs in, sees the whole path, and records events only for their own department's stages. Next milestones are tracked as GitHub issues.
 
 ## Project layout
 
@@ -51,7 +51,9 @@ backend/
                         synthetic data
   tests/                pytest suite, runs against PostgreSQL
 frontend/               React + TypeScript web app (Vite)
-  src/pages/            container search, timeline, department views
+  src/pages/            login, container search, timeline, department views,
+                        release times
+  src/auth/             who is signed in
   src/i18n/             Arabic and English text, right-to-left switch
   nginx.conf            web server in production: the built app, and /api
 docs/                   background study
@@ -111,9 +113,11 @@ npm run dev
 
 Open http://localhost:5173. The dev server forwards `/api/...` to the backend, so the backend needs no CORS setup; point it elsewhere with `API_URL=http://host:port npm run dev`.
 
+- **Signing in**: every page asks for a login first, with the accounts from [Logins and roles](#logins-and-roles) (step 4 above creates the first admin), then opens the page that was asked for. The login lasts for the browser tab: it survives a reload, and is forgotten when the tab is closed, on **Sign out**, or when the server ends it, which brings the login page back.
 - **Find a container** (`/`): type a container number, or part of it (at least 3 letters or digits), such as the last digits from a phone call. A complete number is checked (ISO 6346 check digit) and opens its timeline; a part lists the first 20 matching containers.
-- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 14 stages in the port's order with the time spent in each visit. Physical inspection and X-ray show as "not needed" for lanes other than red. The regulatory agencies that sampled the container are listed with each one's decision and time.
-- **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for a user who may see them; until the web app has a login page (issue #23) it shows a note there instead.
+- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 14 stages in the port's order with the time spent in each visit and who recorded its entry and exit. Physical inspection and X-ray show as "not needed" for lanes other than red. The regulatory agencies that sampled the container are listed with each one's decision and time.
+- **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for its own users, supervisors and admins; others see a note there instead. **My department** in the menu opens the signed-in user's own board.
+- **Release times** (`/release-times`, supervisors and admins): the [release-time KPIs](#release-time-kpis) of a period, in total and by stage, regulatory agency and lane.
 - **Arabic and English**: the button at the top switches language and direction (right to left in Arabic), and the choice is remembered in the browser. Stage and department names come from the API in both languages. Times are shown in the port's time zone (`VITE_PORT_TIMEZONE`, default `Africa/Cairo`), with Latin digits in both languages.
 
 Run `python -m app.seed_demo` first to have synthetic containers to look at.
@@ -165,15 +169,19 @@ docker compose -f docker-compose.prod.yml exec api python -m app.create_user adm
 python scripts/check_deployment.py http://localhost:8080
 ```
 
+The check covers the database too if `CHECK_USERNAME` and `CHECK_PASSWORD` are set in the environment, to a user of any role.
+
 The web app is then at http://localhost:8080 and the interactive API docs at http://localhost:8080/api/docs. The API paths in this README are the same with `/api` in front, for example `http://localhost:8080/api/stages`.
 
-- **Before opening it to other machines:** it listens on this machine only (`WEB_LISTEN=127.0.0.1:8080`), for two reasons. Container paths can still be read without a login (issue #23), and it speaks plain HTTP, which would send passwords and login tokens unencrypted. Put a server that does HTTPS in front of it, and limit who can reach it, before changing that.
+- **Before opening it to other machines:** it listens on this machine only (`WEB_LISTEN=127.0.0.1:8080`), because it speaks plain HTTP, which would send passwords and login tokens unencrypted (issue #45). Put a server that does HTTPS in front of it, and limit who can reach it, before changing that.
 - **Settings** are in `.env`, listed in [`.env.example`](.env.example); run step 2 again after changing them. `PORT_TIMEZONE` is also written into the web app when it is built, so it needs the `--build`.
 - **Upgrading:** take a backup, `git pull`, then step 2 again. Migrations run by themselves, before the new API starts.
 - **Backup:** `docker compose -f docker-compose.prod.yml exec -T db pg_dump -U tracking -Fc tracking > tracking.dump`. The file holds personal data (contacts), so store it accordingly.
 - **Stopping:** `docker compose -f docker-compose.prod.yml down` keeps the data. Adding `-v` **deletes the database**.
 
 ## API overview
+
+Everything except `/health`, `/auth/login` and the API docs needs a login, reading included.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -272,7 +280,7 @@ curl -X POST localhost:8000/agency-reviews/1/decision \
 
 ### Logins and roles
 
-Every write needs a login. `POST /auth/login` with a username and password returns a bearer token, valid for `ACCESS_TOKEN_HOURS` (default 12, about one shift); send it as `Authorization: Bearer <token>`. `POST /auth/logout` revokes it.
+Every request needs a login, reading included. `POST /auth/login` with a username and password returns a bearer token, valid for `ACCESS_TOKEN_HOURS` (default 12, about one shift); send it as `Authorization: Bearer <token>`. `POST /auth/logout` revokes it.
 
 | Role | May |
 | --- | --- |
@@ -280,9 +288,9 @@ Every write needs a login. `POST /auth/login` with a username and password retur
 | `supervisor` | Sees every department's alerts and the KPI reports. Records nothing. |
 | `admin` | Manages users and stage targets, reads the audit log, and may record any stage and set any lane, to correct mistakes. |
 
-Every stage event records who recorded it (`recorded_by` in `GET /containers/{number}/events`); events from before logins existed, and from the demo loader, have none.
+Every stage event records who recorded it (`recorded_by` in `GET /containers/{number}/events`, `entered_by` and `exited_by` for each visit in the timeline); events from before logins existed, and from the demo loader, have none.
 
-Reading a container's full path stays open to everyone for now (containers, events, timeline, department boards and the reference stages), because each department needs to see the whole path and the frontend has no login page yet.
+Every signed-in user reads the full path of every container (containers, events, timeline, holds, agency reviews and all department boards), whatever their department, because each department needs to see where a container is before it arrives and after it leaves.
 
 Create the first admin from the command line; after that, admins manage users through the API:
 
@@ -308,7 +316,8 @@ Accounts are disabled (`PATCH /users/{username}` with `{"is_active": false}`), n
 "Today" follows the port's time zone, set with `PORT_TIMEZONE` (default `Africa/Cairo`). Counts are of events, so a container that enters the same stage twice in a day counts twice.
 
 ```bash
-curl 'localhost:8000/departments/customs_inspection/containers?lane=red'
+curl -H "Authorization: Bearer $TOKEN" \
+  'localhost:8000/departments/customs_inspection/containers?lane=red'
 ```
 
 The board is computed in SQL from the stage event log. A visit is open when a container's latest event in a stage is an `enter`; an index on `stage_events (stage_id, container_id, occurred_at, id)` answers that without reading old, finished visits from the table, and the lane and shipment filters run in the database too. To measure it on synthetic data, point the benchmark at a database used only for that (it migrates it and adds containers):
