@@ -19,6 +19,7 @@ from app.kpi_queries import (
     over_target_counts,
     pending_agency_reviews,
     release_report,
+    xray_hits,
 )
 from app.kpis import (
     ContainerHistory,
@@ -28,6 +29,7 @@ from app.kpis import (
     over_target_now,
 )
 from app.kpis import agency_times as reference_agency_times
+from app.kpis import xray_hits as reference_xray_hits
 from app.lanes import container_lane
 from app.models import (
     Agency,
@@ -35,10 +37,12 @@ from app.models import (
     Container,
     Declaration,
     EventType,
+    InspectionResult,
     Lane,
     Shipment,
     Stage,
     StageEvent,
+    XrayEndorsement,
 )
 from app.seed_demo import seed
 from app.transitions import LoggedEvent
@@ -47,6 +51,11 @@ from tests.helpers import new_container_number
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
 NOW = T0 + timedelta(days=30)
 LANES = [None, *Lane]
+# Free text and nothing at all are what events from before the rules carry.
+OUTCOMES = {
+    "xray_scan": [*XrayEndorsement, "old free text", None],
+    "physical_inspection": [*InspectionResult, "old free text", None],
+}
 
 
 def all_stages(session) -> list[Stage]:
@@ -60,12 +69,18 @@ def all_stages(session) -> list[Stage]:
 def load_histories(session, lane: Lane | None = None) -> list[ContainerHistory]:
     """Every container's full history, the way the report was computed before SQL."""
     events: dict[int, list[LoggedEvent]] = defaultdict(list)
-    for container_id, code, event_type, occurred_at in session.execute(
-        select(StageEvent.container_id, Stage.code, StageEvent.event_type, StageEvent.occurred_at)
+    for container_id, *logged in session.execute(
+        select(
+            StageEvent.container_id,
+            Stage.code,
+            StageEvent.event_type,
+            StageEvent.occurred_at,
+            StageEvent.outcome,
+        )
         .join(Stage, StageEvent.stage_id == Stage.id)
         .order_by(StageEvent.id)
     ):
-        events[container_id].append(LoggedEvent(code, event_type, occurred_at))
+        events[container_id].append(LoggedEvent(*logged))
     histories = []
     for container in session.scalars(select(Container)):
         container_declarations = container.shipment.declarations if container.shipment else []
@@ -124,7 +139,11 @@ def add_random_container(session, rng: random.Random, stages: list[Stage]) -> No
     # Not recorded in time order across stages: departments record on their own.
     session.add_all(
         StageEvent(
-            container_id=container.id, stage_id=stage.id, event_type=event_type, occurred_at=at
+            container_id=container.id,
+            stage_id=stage.id,
+            event_type=event_type,
+            occurred_at=at,
+            outcome=rng.choice(OUTCOMES.get(stage.code, [None])) if event_type == "exit" else None,
         )
         for at, stage, event_type in log
     )
@@ -225,3 +244,23 @@ def test_agency_times(session, lane):
     assert pending == {c: sum(r.agency.code == c and r.is_pending for r in reviews) for c in codes}
     if lane is None:
         assert sum(pending.values()) > 0
+
+
+@pytest.mark.parametrize("lane", LANES)
+def test_xray_hits(session, lane):
+    rng = random.Random(11)
+    stages = all_stages(session)
+    seed(session, 200, rng, NOW, history_days=40)
+    for _ in range(200):
+        add_random_container(session, rng, stages)
+    events = [h.events for h in load_histories(session, lane)]
+    for start, end in (
+        (T0 + timedelta(hours=60), T0 + timedelta(hours=130)),
+        (NOW - timedelta(days=60), NOW),
+    ):
+        actual = xray_hits(session, Period(start, end, lane), stages)
+        assert actual == reference_xray_hits(events, start=start, end=end)
+    # The comparison means nothing if no return was found in the whole period.
+    if lane is None:
+        assert all(h.violations and h.no_violations for h in actual.values())
+        assert all(h.without_result for h in actual.values())

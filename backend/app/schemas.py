@@ -166,6 +166,8 @@ class StageEventCreate(BaseModel):
     event_type: EventType
     occurred_at: AwareDatetime
     # For an X-ray exit: the endorsement, one of no_notes, densities, suspicion.
+    # For the exit of a return inspection after densities or suspicion: the
+    # result, violation_found or no_violation_found.
     outcome: str | None = Field(default=None, max_length=100)
     notes: str | None = Field(default=None, max_length=2000)
     # Only with a "suspicion" endorsement: the X-ray unit's report (محضر) and
@@ -285,7 +287,8 @@ class StageVisitOut(BaseModel):
     exited_at: datetime | None
     is_open: bool
     dwell_seconds: int
-    # Recorded at exit; for an X-ray scan, the endorsement.
+    # Recorded at exit; for an X-ray scan the endorsement, for a return
+    # inspection what it found.
     outcome: str | None = None
     # A physical inspection visit that is a return after an X-ray endorsed
     # densities or suspicion; None for the first inspection.
@@ -434,6 +437,19 @@ class KpiAgencyOut(BaseModel):
     pending_now: int
 
 
+class KpiXrayHitsOut(BaseModel):
+    """Return inspections after one X-ray endorsement that ended in the period."""
+
+    endorsement: XrayEndorsement
+    # Returns whose result was recorded, and those of them that found a violation.
+    checked: int
+    violations: int
+    # violations / checked; null when nothing was checked.
+    rate: float | None
+    # Returns from before a result was required. Not part of the rate.
+    without_result: int
+
+
 class KpiLaneOut(BaseModel):
     # Null for containers whose lane has not been recorded.
     lane: Lane | None
@@ -455,6 +471,7 @@ class KpiReportOut(BaseModel):
     stages: list[KpiStageOut]
     departments: list[KpiDepartmentOut]
     agencies: list[KpiAgencyOut]
+    xray_hits: list[KpiXrayHitsOut]
     lanes: list[KpiLaneOut]
     over_target_now: int
 

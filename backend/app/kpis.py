@@ -20,6 +20,11 @@ Measurement points, using the stages of the Damietta study:
   work in parallel, so their times overlap and do not add up.
 * **waiting time**: inside the total release window, the time the container
   was in no stage at all. Counted with the total release time.
+* **X-ray hit rate**: of the return inspections that ended in the period with a
+  result, the share that found a violation. Separately per endorsement:
+  ``suspicion`` is the hit rate proper, ``densities`` only says the image was
+  unclear. Returns without a result (from before it was required) are counted
+  apart and are not misses.
 * **stage and department time**: each finished stage visit, from entry to
   exit, counted in the period the visit ended. Repeat visits count as
   separate visits.
@@ -37,8 +42,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from app.dwell import StageVisit, build_visits, covered
-from app.models import Lane
-from app.transitions import FINAL_STAGE, LoggedEvent
+from app.models import InspectionResult, Lane, XrayEndorsement
+from app.transitions import FINAL_STAGE, LoggedEvent, finished_returns, inspection_result
 
 DISCHARGE_STAGE = "discharge_and_yard"
 DECLARATION_STAGE = "pre_arrival_declaration"
@@ -262,6 +267,49 @@ def agency_times(
         if review.decided_at is not None and start <= review.decided_at < end:
             durations[review.agency_code].append(review.decided_at - review.sampled_at)
     return {code: Summary.of(values) for code, values in durations.items()}
+
+
+# Endorsements that send a container back to inspection, in report order.
+RETURN_ENDORSEMENTS = [XrayEndorsement.SUSPICION, XrayEndorsement.DENSITIES]
+
+
+@dataclass(frozen=True)
+class XrayHits:
+    """Finished return inspections after one kind of X-ray endorsement."""
+
+    violations: int = 0
+    no_violations: int = 0
+    without_result: int = 0
+
+    @property
+    def checked(self) -> int:
+        return self.violations + self.no_violations
+
+    @property
+    def rate(self) -> float | None:
+        return self.violations / self.checked if self.checked else None
+
+
+def xray_hits(
+    histories: Iterable[Iterable[LoggedEvent]], *, start: datetime, end: datetime
+) -> dict[XrayEndorsement, XrayHits]:
+    """Per endorsement, what the return inspections that ended in ``[start, end)`` found."""
+    counts = {
+        endorsement: dict.fromkeys([*InspectionResult, None], 0)
+        for endorsement in RETURN_ENDORSEMENTS
+    }
+    for events in histories:
+        for endorsement, leave in finished_returns(events):
+            if start <= leave.occurred_at < end:
+                counts[endorsement][inspection_result(leave.outcome)] += 1
+    return {
+        endorsement: XrayHits(
+            by_result[InspectionResult.VIOLATION_FOUND],
+            by_result[InspectionResult.NO_VIOLATION_FOUND],
+            by_result[None],
+        )
+        for endorsement, by_result in counts.items()
+    }
 
 
 def over_target_now(

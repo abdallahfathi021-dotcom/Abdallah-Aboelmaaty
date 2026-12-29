@@ -87,7 +87,7 @@ def test_open_hold_blocks_release_until_closed(client, scanned):
     assert "back to physical inspection" in response.json()["detail"]
 
     ok(record(client, scanned, "physical_inspection", "enter", at(6)))
-    ok(record(client, scanned, "physical_inspection", "exit", at(8)))
+    ok(record(client, scanned, "physical_inspection", "exit", at(8), outcome="no_violation_found"))
     response = record(client, scanned, "customs_release", "enter", at(9))
     assert response.status_code == 409
     assert "open hold" in response.json()["detail"]

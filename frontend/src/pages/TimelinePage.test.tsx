@@ -250,4 +250,20 @@ describe("TimelinePage", () => {
     const xrayStep = steps.find((li) => li.querySelector(".step-name")?.textContent === "X-ray scan")!;
     expect(xrayStep).toHaveTextContent("X-ray endorsement: Suspicion");
   });
+
+  it("shows what the return inspection found", async () => {
+    const [inspection] = IN_XRAY.visits as [StageVisit];
+    const back: StageVisit = {
+      ...inspection,
+      entered_at: "2026-03-01T15:00:00Z",
+      exited_at: "2026-03-01T16:00:00Z",
+      is_open: false,
+      after_xray: "suspicion",
+      outcome: "violation_found",
+    };
+    // The first inspection's outcome is free text and is not shown as a result.
+    mockTimeline({ ...IN_XRAY, visits: [{ ...inspection, outcome: "violation_found" }, back] });
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+    expect(await screen.findAllByText("Violation found")).toHaveLength(1);
+  });
 });

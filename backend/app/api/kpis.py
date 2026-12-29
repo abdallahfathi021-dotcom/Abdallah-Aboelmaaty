@@ -18,6 +18,7 @@ from app.kpi_queries import (
     over_target_counts,
     pending_agency_reviews,
     release_report,
+    xray_hits,
 )
 from app.kpis import Summary
 from app.models import Agency, Department, Lane, Stage, UserRole
@@ -28,6 +29,7 @@ from app.schemas import (
     KpiReportOut,
     KpiStageOut,
     KpiSummaryOut,
+    KpiXrayHitsOut,
 )
 
 # The reports are for supervisors (and admins).
@@ -88,6 +90,7 @@ def build_kpi_report(
     report = release_report(session, period, stages)
     by_agency = agency_times(session, period, agencies)
     pending_by_agency = pending_agency_reviews(session, agencies, lane)
+    hits = xray_hits(session, period, stages)
     over_by_stage = over_target_counts(session, stages, now, lane)
     over_by_department: dict[str, int] = defaultdict(int)
     for s in stages:
@@ -134,6 +137,16 @@ def build_kpi_report(
                 pending_now=pending_by_agency[a.code],
             )
             for a in agencies
+        ],
+        xray_hits=[
+            KpiXrayHitsOut(
+                endorsement=endorsement,
+                checked=h.checked,
+                violations=h.violations,
+                rate=None if h.rate is None else round(h.rate, 4),
+                without_result=h.without_result,
+            )
+            for endorsement, h in hits.items()
         ],
         lanes=[
             KpiLaneOut(
@@ -212,6 +225,14 @@ def release_times_csv(
         row("agency", a.agency_code, a.reviews)
     for k in report.lanes:
         row("lane", k.lane or "unassigned", k.total_release, f"{k.share:.4f}")
+    for h in report.xray_hits:
+        # The rate goes in the share column, over the returns counted.
+        rate = "" if h.rate is None else f"{h.rate:.4f}"
+        writer.writerow(["xray_hit_rate", h.endorsement, h.checked, rate, "", ""])
+        if h.without_result:
+            writer.writerow(
+                ["xray_return_without_result", h.endorsement, h.without_result, "", "", ""]
+            )
     for s in report.stages:
         if s.over_target_now:
             writer.writerow(["over_target_now", s.stage_code, s.over_target_now, "", "", ""])

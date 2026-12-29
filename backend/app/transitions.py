@@ -5,11 +5,11 @@ new event is written. They are plain functions so they can be tested without
 a database.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from app.models import EventType, Lane, XrayEndorsement
+from app.models import EventType, InspectionResult, Lane, XrayEndorsement
 
 FINAL_STAGE = "gate_out"
 INSPECTION_STAGE = "physical_inspection"
@@ -76,6 +76,33 @@ def pending_return_inspection(history: Iterable[LoggedEvent]) -> XrayEndorsement
     return pending
 
 
+def inspection_result(outcome: str | None) -> InspectionResult | None:
+    """The result in an inspection exit's outcome, or None for free text or nothing."""
+    try:
+        return InspectionResult(outcome)
+    except ValueError:
+        return None
+
+
+def finished_returns(
+    history: Iterable[LoggedEvent],
+) -> Iterator[tuple[XrayEndorsement, LoggedEvent]]:
+    """Each return inspection that has ended: the endorsement behind it, and its exit.
+
+    Only the first inspection exit after a scan counts, so one endorsement
+    never gives two returns.
+    """
+    pending: XrayEndorsement | None = None
+    for event in sorted(history, key=lambda e: e.occurred_at):
+        endorsement = xray_endorsement(event)
+        if endorsement is not None:
+            pending = endorsement if endorsement.needs_return_inspection else None
+        elif event.stage_code == INSPECTION_STAGE and event.event_type is EventType.EXIT:
+            if pending is not None:
+                yield pending, event
+            pending = None
+
+
 def return_after_xray(
     history: Iterable[LoggedEvent], inspection_entered_at: datetime
 ) -> XrayEndorsement | None:
@@ -137,6 +164,16 @@ def validate_event(
         if new.stage_code == XRAY_STAGE and xray_endorsement(new) is None:
             allowed = ", ".join(e.value for e in XrayEndorsement)
             raise TransitionError(f"X-ray exit needs an endorsement as outcome: one of {allowed}")
+        if new.stage_code == INSPECTION_STAGE and inspection_result(new.outcome) is None:
+            endorsement = pending_return_inspection(
+                e for e in history if e.occurred_at <= new.occurred_at
+            )
+            if endorsement is not None:
+                allowed = ", ".join(r.value for r in InspectionResult)
+                raise TransitionError(
+                    f"this inspection is a return after an X-ray endorsed {endorsement}: "
+                    f"its exit needs a result as outcome, one of {allowed}"
+                )
 
 
 def _check_order(
