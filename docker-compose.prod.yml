@@ -18,6 +18,9 @@ x-backend: &backend
     # Without a value here, these are passed on only when set in .env.
     PORT_TIMEZONE:
     ACCESS_TOKEN_HOURS:
+    LOGIN_MAX_FAILURES:
+    LOGIN_MAX_FAILURES_PER_ADDRESS:
+    LOGIN_LOCK_MINUTES:
     FREE_STORAGE_DAYS:
     STORAGE_WARNING_DAYS:
     ALERT_CHECK_INTERVAL_SECONDS:
@@ -86,8 +89,8 @@ services:
     image: tracking-web
     restart: unless-stopped
     ports:
-      # This machine only by default: container paths can be read without a
-      # login, and there is no HTTPS here. See the README before changing it.
+      # This machine only by default: there is no HTTPS here, so passwords would
+      # travel unencrypted. See the README before changing it.
       - "${WEB_LISTEN:-127.0.0.1:8080}:80"
     depends_on:
       api:
