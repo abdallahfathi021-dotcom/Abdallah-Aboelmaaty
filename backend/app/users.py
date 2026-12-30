@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.audit import diff, record_change
 from app.auth import MIN_PASSWORD_LENGTH, hash_password, revoke_user_tokens
+from app.login_limits import forget_failures
 from app.models import Department, User, UserRole
 
 
@@ -122,6 +123,8 @@ def update_user(
         _check_password(password)
         user.password_hash = hash_password(password)
         changes["password"] = {"old": None, "new": "changed"}
+        # Whoever was locked out may use the new password right away.
+        forget_failures(session, user.username)
 
     if changes.keys() & {"role", "department", "is_active", "password"}:
         revoke_user_tokens(session, user.id, datetime.now(UTC))

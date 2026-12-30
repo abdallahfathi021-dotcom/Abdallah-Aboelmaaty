@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
     # How long a login token stays valid. One working shift by default.
     access_token_hours: int = Field(default=12, ge=1, le=24 * 30)
+    # After this many failed logins within login_lock_minutes, the username has
+    # to wait until they are that old.
+    login_max_failures: int = Field(default=5, ge=1)
+    # The same per client address, over all usernames. Higher, because a whole
+    # office can share one address. Set to 0 to turn it off.
+    login_max_failures_per_address: int = Field(default=50, ge=0)
+    login_lock_minutes: int = Field(default=10, ge=1, le=24 * 60)
 
     @model_validator(mode="after")
     def _smtp_is_complete(self) -> Self:

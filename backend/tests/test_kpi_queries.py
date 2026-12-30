@@ -10,7 +10,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import selectinload
 
 from app.kpi_queries import (
@@ -253,6 +253,10 @@ def test_xray_hits(session, lane):
     seed(session, 200, rng, NOW, history_days=40)
     for _ in range(200):
         add_random_container(session, rng, stages)
+    # Without statistics on these new rows PostgreSQL may pick a plan that
+    # takes minutes. In use, autovacuum keeps them.
+    session.flush()
+    session.execute(text("ANALYZE stage_events"))
     events = [h.events for h in load_histories(session, lane)]
     for start, end in (
         (T0 + timedelta(hours=60), T0 + timedelta(hours=130)),

@@ -306,6 +306,15 @@ class StageTotalOut(BaseModel):
     total_seconds: int
 
 
+class RouteStageOut(ORMModel):
+    """A stage before or after the current one, and whose it is."""
+
+    code: str
+    name: str
+    name_ar: str
+    department: DepartmentOut
+
+
 class TimelineOut(BaseModel):
     container_number: str
     lane: Lane | None
@@ -314,6 +323,11 @@ class TimelineOut(BaseModel):
     elapsed_seconds: int
     waiting_seconds: int
     current: list[StageVisitOut]
+    # Before and after the stage it entered last; between stages, the stage it
+    # left last and the one expected now. Null when there is none, and
+    # expected_next also while it depends on a lane not assigned yet.
+    came_from: RouteStageOut | None = None
+    expected_next: RouteStageOut | None = None
     visits: list[StageVisitOut]
     stage_totals: list[StageTotalOut]
     # Endorsement of the latest X-ray scan, if the container was scanned.
@@ -349,6 +363,9 @@ class BoardContainerOut(BaseModel):
     # this is a return after X-ray rather than the first inspection.
     after_xray: XrayEndorsement | None = None
     open_hold: bool = False
+    # The stage it was in before this one, and the one expected after it.
+    came_from: RouteStageOut | None = None
+    expected_next: RouteStageOut | None = None
 
 
 class DepartmentBoardOut(BaseModel):
@@ -499,6 +516,13 @@ class UserUpdate(BaseModel):
     department_code: str | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, max_length=200)
+
+
+class LoginFailureOut(ORMModel):
+    id: int
+    occurred_at: datetime
+    username: str | None = Field(description="null when no account has the username that was typed")
+    client_address: str | None = Field(description="IPv4 address, or IPv6 /64 network")
 
 
 class AuditEntryOut(ORMModel):

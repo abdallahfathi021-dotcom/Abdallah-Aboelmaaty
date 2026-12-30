@@ -424,7 +424,7 @@ class Hold(Base):
     # Names as signed on the closing record. Free text, synthetic in tests and demo.
     committee_head: Mapped[str | None] = mapped_column(String(200))
     committee_members: Mapped[list[str] | None] = mapped_column(JSONB)
-    # Only on holds lifted before migration 0014, when the movement officer
+    # Only on holds lifted before migration 0015, when the movement officer
     # signed instead of the committee's head.
     movement_officer: Mapped[str | None] = mapped_column(String(200))
     close_notes: Mapped[str | None] = mapped_column(Text)
@@ -592,6 +592,37 @@ class AccessToken(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     user: Mapped[User] = relationship()
+
+
+class LoginFailure(Base):
+    """One failed login, see app/login_limits.py. Never holds the password.
+
+    What was typed as the username is not stored either: it can be a password
+    typed in the wrong field. An existing account is linked, and an unknown one
+    is only known by a hash.
+    """
+
+    __tablename__ = "login_failures"
+    __table_args__ = (
+        Index("ix_login_failures_username_key_occurred_at", "username_key", "occurred_at"),
+        Index("ix_login_failures_client_address_occurred_at", "client_address", "occurred_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # SHA-256 of the username while the failure counts towards its limit, then
+    # empty: after a successful login, for example.
+    username_key: Mapped[str | None] = mapped_column(String(64))
+    # Empty when there is no account with that username.
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    # An IPv4 address, or an IPv6 /64 network.
+    client_address: Mapped[str | None] = mapped_column(String(50))
+
+    user: Mapped[User | None] = relationship()
+
+    @property
+    def username(self) -> str | None:
+        return self.user.username if self.user else None
 
 
 class AuditEntry(Base):

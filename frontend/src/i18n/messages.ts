@@ -16,6 +16,8 @@ const en = {
   loginTitle: "Sign in",
   loginHelp: "No account? An admin of the system creates it.",
   loginWrong: "Wrong username or password, or the account is disabled.",
+  loginLocked:
+    "Too many failed logins. Wait before trying again (minutes: {minutes}), or ask an admin for a new password.",
   loginEnded: "Your login has ended. Sign in again to go on where you were.",
   username: "Username",
   password: "Password",
@@ -139,6 +141,9 @@ const en = {
   holdClosedBy: "Closed {time} by committee head {head} and members: {committee}",
   holdClosedByOfficer: "Closed {time} by movement officer {officer} and committee: {committee}",
   onHold: "On hold",
+  cameFrom: "Came from",
+  expectedNext: "Expected next",
+  nextUnknown: "Not known yet",
 
   agencyReviews: "Regulatory agencies",
   agencyReviewsHelp: "The agencies work in parallel. Release waits for all of them.",
@@ -165,6 +170,8 @@ const ar: Record<MessageKey, string> = {
   loginTitle: "تسجيل الدخول",
   loginHelp: "ليس لديك حساب؟ مدير النظام هو من ينشئه.",
   loginWrong: "اسم المستخدم أو كلمة المرور غير صحيحة، أو الحساب موقوف.",
+  loginLocked:
+    "محاولات دخول فاشلة كثيرة. انتظر قبل المحاولة مرة أخرى (بالدقائق: {minutes})، أو اطلب من مدير النظام كلمة مرور جديدة.",
   loginEnded: "انتهت جلسة الدخول. سجّل الدخول مرة أخرى لتكمل من حيث توقفت.",
   username: "اسم المستخدم",
   password: "كلمة المرور",
@@ -288,6 +295,9 @@ const ar: Record<MessageKey, string> = {
   holdClosedBy: "رُفع {time} بتوقيع رئيس اللجنة {head} والأعضاء: {committee}",
   holdClosedByOfficer: "رُفع {time} بتوقيع مأمور الحركة {officer} واللجنة: {committee}",
   onHold: "موقوفة",
+  cameFrom: "قادمة من",
+  expectedNext: "المتوقع بعدها",
+  nextUnknown: "غير معروف بعد",
 
   agencyReviews: "الجهات الرقابية",
   agencyReviewsHelp: "الجهات تعمل بالتوازي، والإفراج ينتظر قرارها كلها.",

@@ -75,6 +75,24 @@ describe("signing in", () => {
     expect(getSession()).toBeNull();
   });
 
+  it.each([
+    ["en", "Username", "Password", "Sign in", "minutes: 10"],
+    ["ar", "اسم المستخدم", "كلمة المرور", "دخول", "بالدقائق: 10"],
+  ] as const)(
+    "says how long to wait after too many failed logins (%s)",
+    async (language, username, password, button, wait) => {
+      const body = { detail: "too many failed logins, try again later" };
+      const headers = { "Retry-After": "541" };
+      mockApi({ "/auth/login": { status: 429, body, headers } });
+      renderApp("/", language);
+      await userEvent.type(screen.getByLabelText(username), "test-xray");
+      await userEvent.type(screen.getByLabelText(password), "test-password-123");
+      await userEvent.click(screen.getByRole("button", { name: button }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(wait);
+      expect(getSession()).toBeNull();
+    },
+  );
+
   it("does not blame the password when the server cannot be reached", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     renderApp();

@@ -108,6 +108,20 @@ describe("TimelinePage", () => {
     expect(visits[1]).toMatch(/Entered 1 Mar 2026, 15:00 by test-xray – still there \(3 hrs?\)/);
   });
 
+  it("shows where the container came from and where it is expected next", async () => {
+    const stage = (code: string) => STAGES.find((s) => s.code === code)!;
+    mockTimeline({
+      ...IN_XRAY,
+      came_from: stage("physical_inspection"),
+      expected_next: null,
+    });
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+    expect((await screen.findByText("Came from")).parentElement).toHaveTextContent(
+      "Physical inspection and samplingCustoms: physical inspection",
+    );
+    expect(screen.getByText("Expected next").parentElement).toHaveTextContent("Not known yet");
+  });
+
   it("says when the container is between stages", async () => {
     mockTimeline({ ...IN_XRAY, current: [] });
     renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);

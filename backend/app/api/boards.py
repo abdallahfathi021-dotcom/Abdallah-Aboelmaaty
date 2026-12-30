@@ -11,10 +11,18 @@ from app import boards
 from app.api.deps import SessionDep
 from app.boards import day_bounds
 from app.config import get_settings
+from app.dwell import build_visits
 from app.lanes import container_lane
-from app.models import Container, Department, EventType, Hold, Lane, Shipment, Stage, StageEvent
-from app.schemas import BoardContainerOut, BoardStageOut, DepartmentBoardOut, DepartmentOut
-from app.transitions import INSPECTION_STAGE, XRAY_STAGE, LoggedEvent, return_after_xray
+from app.models import Container, Department, Hold, Lane, Shipment, Stage, StageEvent
+from app.route import came_from, expected_next
+from app.schemas import (
+    BoardContainerOut,
+    BoardStageOut,
+    DepartmentBoardOut,
+    DepartmentOut,
+    RouteStageOut,
+)
+from app.transitions import INSPECTION_STAGE, LoggedEvent, return_after_xray
 
 router = APIRouter(tags=["dashboards"])
 
@@ -68,29 +76,36 @@ def department_board(
         )
     }
 
-    # Inspection rows say whether they are a return after X-ray, and every row
-    # whether the container has an open hold. Both read only the listed containers.
+    # Every row says whether the container has an open hold.
     on_hold = set(
         session.scalars(
             select(Hold.container_id).where(Hold.container_id.in_(listed), Hold.closed_at.is_(None))
         )
     )
-    inspected = {
-        v.container_id for v in result.visits if by_id[v.stage_id].code == INSPECTION_STAGE
+    # The full path of the listed containers, to show where each one came from
+    # and is expected to go next.
+    path = {
+        s.code: s for s in session.scalars(select(Stage).options(selectinload(Stage.department)))
     }
-    xray_exits: dict[int, list[LoggedEvent]] = defaultdict(list)
-    for container_id, occurred_at, outcome in session.execute(
-        select(StageEvent.container_id, StageEvent.occurred_at, StageEvent.outcome)
-        .join(Stage, StageEvent.stage_id == Stage.id)
-        .where(
-            StageEvent.container_id.in_(inspected),
-            Stage.code == XRAY_STAGE,
-            StageEvent.event_type == EventType.EXIT,
+    code_of = {s.id: s.code for s in path.values()}
+    events: dict[int, list[LoggedEvent]] = defaultdict(list)
+    for container_id, stage_id, event_type, occurred_at, outcome in session.execute(
+        select(
+            StageEvent.container_id,
+            StageEvent.stage_id,
+            StageEvent.event_type,
+            StageEvent.occurred_at,
+            StageEvent.outcome,
         )
+        .where(StageEvent.container_id.in_(listed))
+        .order_by(StageEvent.occurred_at, StageEvent.id)
     ):
-        xray_exits[container_id].append(
-            LoggedEvent(XRAY_STAGE, EventType.EXIT, occurred_at, outcome)
+        events[container_id].append(
+            LoggedEvent(code_of[stage_id], event_type, occurred_at, outcome)
         )
+
+    def route_stage(code: str | None) -> RouteStageOut | None:
+        return RouteStageOut.model_validate(path[code]) if code else None
 
     def over_target(stage: Stage, dwell: timedelta) -> bool | None:
         if stage.target_minutes is None:
@@ -102,21 +117,30 @@ def department_board(
         container = containers[item.container_id]
         stage = by_id[item.stage_id]
         dwell = item.dwell(now)
+        log = events[container.id]
+        lane_now = container_lane(container)
+        visits = build_visits(log)
+        visit = next(v for v in visits if v.is_open and v.stage_code == stage.code)
+        previous = came_from(visits, visit)
         rows.append(
             BoardContainerOut(
                 container_number=container.number,
                 shipment_id=container.shipment_id,
-                lane=container_lane(container),
+                lane=lane_now,
                 stage_code=stage.code,
                 entered_at=item.entered_at,
                 dwell_seconds=max(int(dwell.total_seconds()), 0),
                 over_target=over_target(stage, dwell),
                 after_xray=(
-                    return_after_xray(xray_exits[container.id], item.entered_at)
+                    return_after_xray(log, item.entered_at)
                     if stage.code == INSPECTION_STAGE
                     else None
                 ),
                 open_hold=container.id in on_hold,
+                came_from=route_stage(previous.stage_code if previous else None),
+                expected_next=route_stage(
+                    expected_next(log, visits, path.values(), lane_now, stage.code)
+                ),
             )
         )
 

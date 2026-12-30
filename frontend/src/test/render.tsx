@@ -23,7 +23,7 @@ export function renderAt(
   );
 }
 
-type Responses = Record<string, { status?: number; body: unknown }>;
+type Responses = Record<string, { status?: number; body: unknown; headers?: Record<string, string> }>;
 
 /**
  * Replaces fetch. Each request URL (without the /api prefix) must be in
@@ -36,7 +36,7 @@ export function mockApi(responses: Responses) {
     if (!response) throw new Error(`unexpected request ${url}`);
     return new Response(JSON.stringify(response.body), {
       status: response.status ?? 200,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...response.headers },
     });
   });
   vi.stubGlobal("fetch", fetchMock);

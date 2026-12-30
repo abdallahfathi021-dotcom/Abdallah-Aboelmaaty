@@ -19,11 +19,14 @@ const API_BASE: string = import.meta.env.VITE_API_BASE ?? "/api";
 
 export class ApiError extends Error {
   readonly status: number;
+  /** Seconds to wait before trying again, if the server said so. */
+  readonly retryAfter: number | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -53,7 +56,9 @@ async function send(
     } catch {
       // Not a JSON error body; keep the status text.
     }
-    throw new ApiError(response.status, message);
+    // Missing, or a date instead of seconds: 0 or NaN, so null.
+    const retryAfter = Number(response.headers.get("Retry-After")) || null;
+    throw new ApiError(response.status, message, retryAfter);
   }
   return response;
 }

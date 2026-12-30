@@ -29,6 +29,7 @@ backend/
                         declarations, containers, stage events)
     transitions.py      rules checked before a stage event is accepted
     dwell.py            dwell and waiting time calculation
+    route.py            where a container came from and is expected next
     boards.py           department dashboards: open visits and daily counts
     holds.py            holds on release (X-ray suspicion): opening and closing
     agency_reviews.py   regulatory agencies: sample, decision, effect on release
@@ -41,6 +42,7 @@ backend/
     kpi_queries.py      the same KPIs computed in SQL, used by the API
     container_number.py ISO 6346 container number validation
     auth.py             password hashing and login tokens
+    login_limits.py     locks a username or address after repeated failures
     users.py            creating and changing user accounts (audited)
     audit.py            audit log of changes to reference data
     create_user.py      create a user from the command line
@@ -97,7 +99,7 @@ The interactive API docs are then at http://localhost:8000/docs.
 
 `alembic downgrade <revision>` also works on a database with data in it, but **it deletes data, and upgrading again does not bring it back**. Take a backup first (`pg_dump`) if the data matters.
 
-- Downgrading past the migration that added a table or column deletes what is in it: past `0013` the agency reviews, past `0010` the email deliveries, past `0009` the contacts, past `0008` the log of alert checks, past `0007` the holds, past `0005` the users, logins and audit log, and past `0004` the alerts.
+- Downgrading past the migration that added a table or column deletes what is in it: past `0014` the log of failed logins, past `0013` the agency reviews, past `0010` the email deliveries, past `0009` the contacts, past `0008` the log of alert checks, past `0007` the holds, past `0005` the users, logins and audit log, and past `0004` the alerts.
 - Downgrading past `0012` joins the X-ray queue and scan into one visit again, and past `0011` rounds targets up to whole hours.
 - Downgrading past `0002` removes the reference stages, and with them **every stage event**. Containers, shipments and declarations stay until `alembic downgrade base`, which removes everything.
 
@@ -115,8 +117,8 @@ Open http://localhost:5173. The dev server forwards `/api/...` to the backend, s
 
 - **Signing in**: every page asks for a login first, with the accounts from [Logins and roles](#logins-and-roles) (step 4 above creates the first admin), then opens the page that was asked for. The login lasts for the browser tab: it survives a reload, and is forgotten when the tab is closed, on **Sign out**, or when the server ends it, which brings the login page back.
 - **Find a container** (`/`): type a container number, or part of it (at least 3 letters or digits), such as the last digits from a phone call. A complete number is checked (ISO 6346 check digit) and opens its timeline; a part lists the first 20 matching containers.
-- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, total and waiting time, and all 14 stages in the port's order with the time spent in each visit and who recorded its entry and exit. Physical inspection and X-ray show as "not needed" for lanes other than red. The regulatory agencies that sampled the container are listed with each one's decision and time.
-- **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for its own users, supervisors and admins; others see a note there instead. **My department** in the menu opens the signed-in user's own board.
+- **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, where it came from and where it is expected next, total and waiting time, and all 14 stages in the port's order with the time spent in each visit and who recorded its entry and exit. Physical inspection and X-ray show as "not needed" for lanes other than red. The regulatory agencies that sampled the container are listed with each one's decision and time.
+- **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, each with where it came from and where it is expected next, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for its own users, supervisors and admins; others see a note there instead. **My department** in the menu opens the signed-in user's own board.
 - **Release times** (`/release-times`, supervisors and admins): the [release-time KPIs](#release-time-kpis) of a period, in total and by stage, regulatory agency and lane, with the X-ray hit rate.
 - **Arabic and English**: the button at the top switches language and direction (right to left in Arabic), and the choice is remembered in the browser. Stage and department names come from the API in both languages. Times are shown in the port's time zone (`VITE_PORT_TIMEZONE`, default `Africa/Cairo`), with Latin digits in both languages.
 
@@ -174,6 +176,7 @@ The check covers the database too if `CHECK_USERNAME` and `CHECK_PASSWORD` are s
 The web app is then at http://localhost:8080 and the interactive API docs at http://localhost:8080/api/docs. The API paths in this README are the same with `/api` in front, for example `http://localhost:8080/api/stages`.
 
 - **Before opening it to other machines:** it listens on this machine only (`WEB_LISTEN=127.0.0.1:8080`), because it speaks plain HTTP, which would send passwords and login tokens unencrypted (issue #45). Put a server that does HTTPS in front of it, and limit who can reach it, before changing that.
+- **Client addresses:** failed logins are also limited per client address, as the `web` service sees it. Behind another server, every user has that server's address, and failures by one can lock out all: configure `frontend/nginx.conf` to take the client address from that server (`set_real_ip_from` and `real_ip_header`), or set `LOGIN_MAX_FAILURES_PER_ADDRESS=0`.
 - **Settings** are in `.env`, listed in [`.env.example`](.env.example); run step 2 again after changing them. `PORT_TIMEZONE` is also written into the web app when it is built, so it needs the `--build`.
 - **Upgrading:** take a backup, `git pull`, then step 2 again. Migrations run by themselves, before the new API starts.
 - **Backup:** `docker compose -f docker-compose.prod.yml exec -T db pg_dump -U tracking -Fc tracking > tracking.dump`. The file holds personal data (contacts), so store it accordingly.
@@ -191,6 +194,7 @@ Everything except `/health`, `/auth/login` and the API docs needs a login, readi
 | GET, POST | `/users` | List or create user accounts (admin) |
 | PATCH | `/users/{username}` | Change role, department, name or password, or disable (admin) |
 | GET | `/audit-log` | Changes to stage targets, alert addresses and user accounts (admin) |
+| GET | `/login-failures` | Failed logins of the last 90 days, by username or address (admin) |
 | GET | `/departments`, `/stages` | Reference data: departments and the 14 stages in order |
 | PATCH | `/stages/{code}` | Set or clear the stage's target time, in minutes, at this port (admin) |
 | POST, GET | `/shipments`, `/shipments/{id}` | Register a shipment (bill of lading, ACID, vessel) |
@@ -238,8 +242,8 @@ The rules follow Damietta's order (see the study, stage 7):
 - **Endorsement on the scan.** The X-ray exit must carry the specialist's endorsement as `outcome`: `no_notes` (لا ملاحظات), `densities` (كثافات) or `suspicion` (اشتباه).
 - **Return to inspection.** After `densities` or `suspicion`, `customs_release` is refused until the container has gone back to physical inspection and left it again.
 - **Result of the return.** The exit of that return inspection must carry what it found as `outcome`: `violation_found` (وُجدت مخالفة) or `no_violation_found` (لم توجد مخالفة). A violation counts whether or not a seizure report was written. The first inspection, before the scan, needs no result.
-- **Suspicion hold.** A `suspicion` exit must also carry `report_number` and `memo_number` (the report and the suspicion memo). It opens a hold raised by the X-ray unit and handed to the movement officer, and `customs_release` is refused while the hold is open. The case committee decides when it is lifted: `POST /holds/{id}/close` with the names of its head and members, once the container has been brought back to physical inspection. Only a `committee` user (or an admin, to correct mistakes) can record that. Holds lifted before migration `0014` show the movement officer who signed them then.
-- **Upgrading to `0014`.** The inspection unit and supervisors can no longer lift a hold, so create a `committee` account before the next one has to be lifted.
+- **Suspicion hold.** A `suspicion` exit must also carry `report_number` and `memo_number` (the report and the suspicion memo). It opens a hold raised by the X-ray unit and handed to the movement officer, and `customs_release` is refused while the hold is open. The case committee decides when it is lifted: `POST /holds/{id}/close` with the names of its head and members, once the container has been brought back to physical inspection. Only a `committee` user (or an admin, to correct mistakes) can record that. Holds lifted before migration `0015` show the movement officer who signed them then.
+- **Upgrading to `0015`.** The inspection unit and supervisors can no longer lift a hold, so create a `committee` account before the next one has to be lifted.
 
 ```bash
 curl -X POST localhost:8000/containers/ZZZU0000010/events \
@@ -307,6 +311,15 @@ curl -X POST localhost:8000/users -H "Authorization: Bearer $TOKEN" \
 
 Accounts are disabled (`PATCH /users/{username}` with `{"is_active": false}`), never deleted, so events keep their author. Changing a user's role, department or password, or disabling them, signs them out everywhere. Passwords are hashed with scrypt and tokens are stored only as hashes.
 
+**Repeated failed logins** are limited, so that a password cannot be guessed by trying:
+
+- After 5 failures within 10 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_LOCK_MINUTES`), logins with that username get `429 Too Many Requests`, even with the right password, until the failures are 10 minutes old. `Retry-After` says how many seconds are left, and the login page shows it in minutes. Trying during the wait does not make it longer.
+- The same applies to a client address after 50 failures over all usernames (`LOGIN_MAX_FAILURES_PER_ADDRESS`, 0 turns it off). It is higher because an office can share one address.
+- A successful login starts the username's count again, and a new password set by an admin unlocks the account at once. Logins that are already open keep working, so nobody is interrupted by someone else's guesses.
+- An unknown username is locked in the same way, so the answer does not tell which accounts exist.
+
+`GET /login-failures` (admin) lists the failures of the last 90 days: when, from which address, and for which account. An unknown username is not stored readably, because people sometimes type their password in that field, and passwords are never stored.
+
 `GET /audit-log` (admin) lists every change to stage targets, alert addresses and user accounts: who, when, and the old and new value of each field. Passwords are never logged, only that one was changed.
 
 ### Department dashboard
@@ -314,6 +327,8 @@ Accounts are disabled (`PATCH /users/{username}` with `{"is_active": false}`), n
 `GET /departments/{code}/containers` answers "what is waiting on us right now?" for one department. For example, `customs_inspection` sees the red-lane containers in physical inspection, and `customs_xray` sees those that have moved on to X-ray after inspection, with the queue and the scan as separate stages.
 
 - `containers`: the open stage visits, longest wait first, with lane, entry time, dwell so far, and `over_target` (`null` until the stage has a target time).
+  - `came_from`: the last stage it left before entering this one, with its department.
+  - `expected_next`: the next stage in the port's order that it has not visited, with its department. It is an expectation, not a rule: the red lane goes from inspection to the X-ray queue, the scan and the agencies, and after densities or a suspicion back to inspection; other lanes go straight to valuation, even if an agency has sampled the container. `null` at the end of the path, and while it depends on a lane not assigned yet. The container timeline has both fields too.
 - `stages`: per stage, how many containers are in it now, and how many entered and left during `day`.
 - Query parameters: `lane`, `shipment_id` (both also narrow the counts), `day` (`YYYY-MM-DD`, defaults to today at the port) and `limit`.
 
