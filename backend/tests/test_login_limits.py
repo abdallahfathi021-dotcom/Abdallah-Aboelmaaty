@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 import pytest
@@ -144,6 +145,32 @@ def test_logins_with_one_username_are_checked_one_at_a_time(session, engine):
     with engine.connect() as other:
         assert other.scalar(select(func.pg_try_advisory_xact_lock(key))) is False
         assert other.scalar(select(func.pg_try_advisory_xact_lock(other_key))) is True
+
+
+def test_admin_sees_failed_logins(client, anon_client, make_user, session):
+    user, _ = make_user()
+    fail(anon_client, user.username, 1)
+    fail(anon_client, "typed-by-mistake", 1)
+
+    rows = client.get("/login-failures").json()
+    assert [row["username"] for row in rows] == [None, user.username]
+    assert {row["client_address"] for row in rows} == {"testclient"}
+    # Neither the password nor an unknown username, which may be one.
+    assert not re.search("typed-by-mistake|wrong-password", str(rows))
+
+    def usernames(**params):
+        return [r["username"] for r in client.get("/login-failures", params=params).json()]
+
+    assert usernames(username=user.username) == [user.username]
+    assert usernames(client_address="192.0.2.1") == []
+    assert usernames(limit=1, offset=1) == [user.username]
+
+
+@pytest.mark.parametrize(
+    ("role", "department"), [("supervisor", None), ("department", "customs_xray")]
+)
+def test_only_admins_see_failed_logins(as_user, role, department):
+    assert as_user(role, department).get("/login-failures").status_code == 403
 
 
 def test_old_failures_are_cleaned_up(anon_client, make_user, session):

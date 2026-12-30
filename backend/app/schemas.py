@@ -516,6 +516,13 @@ class UserUpdate(BaseModel):
     password: str | None = Field(default=None, max_length=200)
 
 
+class LoginFailureOut(ORMModel):
+    id: int
+    occurred_at: datetime
+    username: str | None = Field(description="null when no account has the username that was typed")
+    client_address: str | None = Field(description="IPv4 address, or IPv6 /64 network")
+
+
 class AuditEntryOut(ORMModel):
     id: int
     created_at: datetime
