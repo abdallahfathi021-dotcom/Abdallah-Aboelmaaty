@@ -42,6 +42,7 @@ backend/
     kpi_queries.py      the same KPIs computed in SQL, used by the API
     container_number.py ISO 6346 container number validation
     auth.py             password hashing and login tokens
+    login_limits.py     locks a username or address after repeated failures
     users.py            creating and changing user accounts (audited)
     audit.py            audit log of changes to reference data
     create_user.py      create a user from the command line
@@ -98,7 +99,7 @@ The interactive API docs are then at http://localhost:8000/docs.
 
 `alembic downgrade <revision>` also works on a database with data in it, but **it deletes data, and upgrading again does not bring it back**. Take a backup first (`pg_dump`) if the data matters.
 
-- Downgrading past the migration that added a table or column deletes what is in it: past `0013` the agency reviews, past `0010` the email deliveries, past `0009` the contacts, past `0008` the log of alert checks, past `0007` the holds, past `0005` the users, logins and audit log, and past `0004` the alerts.
+- Downgrading past the migration that added a table or column deletes what is in it: past `0014` the log of failed logins, past `0013` the agency reviews, past `0010` the email deliveries, past `0009` the contacts, past `0008` the log of alert checks, past `0007` the holds, past `0005` the users, logins and audit log, and past `0004` the alerts.
 - Downgrading past `0012` joins the X-ray queue and scan into one visit again, and past `0011` rounds targets up to whole hours.
 - Downgrading past `0002` removes the reference stages, and with them **every stage event**. Containers, shipments and declarations stay until `alembic downgrade base`, which removes everything.
 
@@ -175,6 +176,7 @@ The check covers the database too if `CHECK_USERNAME` and `CHECK_PASSWORD` are s
 The web app is then at http://localhost:8080 and the interactive API docs at http://localhost:8080/api/docs. The API paths in this README are the same with `/api` in front, for example `http://localhost:8080/api/stages`.
 
 - **Before opening it to other machines:** it listens on this machine only (`WEB_LISTEN=127.0.0.1:8080`), because it speaks plain HTTP, which would send passwords and login tokens unencrypted (issue #45). Put a server that does HTTPS in front of it, and limit who can reach it, before changing that.
+- **Client addresses:** failed logins are also limited per client address, as the `web` service sees it. Behind another server, every user has that server's address, and failures by one can lock out all: configure `frontend/nginx.conf` to take the client address from that server (`set_real_ip_from` and `real_ip_header`), or set `LOGIN_MAX_FAILURES_PER_ADDRESS=0`.
 - **Settings** are in `.env`, listed in [`.env.example`](.env.example); run step 2 again after changing them. `PORT_TIMEZONE` is also written into the web app when it is built, so it needs the `--build`.
 - **Upgrading:** take a backup, `git pull`, then step 2 again. Migrations run by themselves, before the new API starts.
 - **Backup:** `docker compose -f docker-compose.prod.yml exec -T db pg_dump -U tracking -Fc tracking > tracking.dump`. The file holds personal data (contacts), so store it accordingly.
@@ -192,6 +194,7 @@ Everything except `/health`, `/auth/login` and the API docs needs a login, readi
 | GET, POST | `/users` | List or create user accounts (admin) |
 | PATCH | `/users/{username}` | Change role, department, name or password, or disable (admin) |
 | GET | `/audit-log` | Changes to stage targets, alert addresses and user accounts (admin) |
+| GET | `/login-failures` | Failed logins of the last 90 days, by username or address (admin) |
 | GET | `/departments`, `/stages` | Reference data: departments and the 14 stages in order |
 | PATCH | `/stages/{code}` | Set or clear the stage's target time, in minutes, at this port (admin) |
 | POST, GET | `/shipments`, `/shipments/{id}` | Register a shipment (bill of lading, ACID, vessel) |
@@ -304,6 +307,15 @@ curl -X POST localhost:8000/users -H "Authorization: Bearer $TOKEN" \
 ```
 
 Accounts are disabled (`PATCH /users/{username}` with `{"is_active": false}`), never deleted, so events keep their author. Changing a user's role, department or password, or disabling them, signs them out everywhere. Passwords are hashed with scrypt and tokens are stored only as hashes.
+
+**Repeated failed logins** are limited, so that a password cannot be guessed by trying:
+
+- After 5 failures within 10 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_LOCK_MINUTES`), logins with that username get `429 Too Many Requests`, even with the right password, until the failures are 10 minutes old. `Retry-After` says how many seconds are left, and the login page shows it in minutes. Trying during the wait does not make it longer.
+- The same applies to a client address after 50 failures over all usernames (`LOGIN_MAX_FAILURES_PER_ADDRESS`, 0 turns it off). It is higher because an office can share one address.
+- A successful login starts the username's count again, and a new password set by an admin unlocks the account at once. Logins that are already open keep working, so nobody is interrupted by someone else's guesses.
+- An unknown username is locked in the same way, so the answer does not tell which accounts exist.
+
+`GET /login-failures` (admin) lists the failures of the last 90 days: when, from which address, and for which account. An unknown username is not stored readably, because people sometimes type their password in that field, and passwords are never stored.
 
 `GET /audit-log` (admin) lists every change to stage targets, alert addresses and user accounts: who, when, and the old and new value of each field. Passwords are never logged, only that one was changed.
 

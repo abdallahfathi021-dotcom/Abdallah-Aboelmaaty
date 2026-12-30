@@ -3,8 +3,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import AdminUser, SessionDep
-from app.models import AuditEntry, User
-from app.schemas import AuditEntryOut, UserCreate, UserOut, UserUpdate
+from app.models import AuditEntry, LoginFailure, User
+from app.schemas import AuditEntryOut, LoginFailureOut, UserCreate, UserOut, UserUpdate
 from app.users import UserError, UsernameTaken, create_user, update_user
 
 router = APIRouter(tags=["users"])
@@ -76,4 +76,26 @@ def audit_log(
     if entity_key is not None:
         query = query.where(AuditEntry.entity_key == entity_key)
     query = query.order_by(AuditEntry.created_at.desc(), AuditEntry.id.desc())
+    return list(session.scalars(query.limit(limit).offset(offset)))
+
+
+@router.get("/login-failures", response_model=list[LoginFailureOut])
+def login_failures(
+    session: SessionDep,
+    admin: AdminUser,
+    username: str | None = Query(default=None),
+    client_address: str | None = Query(default=None, description="as listed in the results"),
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+) -> list[LoginFailure]:
+    """Failed logins of the last 90 days, newest first.
+
+    Attempts refused with 429 are not listed: their password was not checked.
+    """
+    query = select(LoginFailure).options(selectinload(LoginFailure.user))
+    if username is not None:
+        query = query.join(LoginFailure.user).where(User.username == username)
+    if client_address is not None:
+        query = query.where(LoginFailure.client_address == client_address)
+    query = query.order_by(LoginFailure.occurred_at.desc(), LoginFailure.id.desc())
     return list(session.scalars(query.limit(limit).offset(offset)))

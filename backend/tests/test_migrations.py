@@ -16,7 +16,7 @@ from app.alert_job import run_check
 from app.alerts import StoragePolicy
 from app.auth import issue_token
 from app.db import Base
-from app.models import Department, UserRole
+from app.models import Department, LoginFailure, UserRole
 from app.seed_demo import seed
 from app.users import create_user
 from tests.conftest import TEST_PASSWORD, _alembic_config
@@ -194,6 +194,7 @@ def fill_every_table(connection) -> None:
             actor=None,
         )
         issue_token(session, user, timedelta(hours=1))
+        session.add(LoginFailure(user_id=user.id, occurred_at=now))
         session.execute(update(Department).values(alert_email="department@example.com"))
         seed(session, 150, random.Random(11), now)  # enough for an X-ray suspicion
         run_check(session, now, StoragePolicy(free_days=3, warning_days=1), email=True)

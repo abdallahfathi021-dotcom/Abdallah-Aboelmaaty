@@ -3,6 +3,20 @@ import { ApiError, login } from "../api/client";
 import { startSession, useSessionEnded } from "../auth/session";
 import { useI18n } from "../i18n/context";
 
+interface LoginError {
+  key: "loginWrong" | "loginLocked" | "errorGeneric";
+  minutes?: number;
+}
+
+function loginError(reason: unknown): LoginError {
+  if (!(reason instanceof ApiError)) return { key: "errorGeneric" };
+  if (reason.status === 429 && reason.retryAfter !== null) {
+    return { key: "loginLocked", minutes: Math.ceil(reason.retryAfter / 60) };
+  }
+  // 422: too long to be a username or password at all.
+  return { key: [401, 422].includes(reason.status) ? "loginWrong" : "errorGeneric" };
+}
+
 /** Shown in place of any page until someone signs in; the address is kept. */
 export function LoginPage() {
   const { t } = useI18n();
@@ -10,7 +24,7 @@ export function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<"loginWrong" | "errorGeneric" | null>(null);
+  const [error, setError] = useState<LoginError | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -20,9 +34,7 @@ export function LoginPage() {
       const result = await login(username.trim(), password);
       startSession({ token: result.access_token, user: result.user });
     } catch (reason) {
-      // 422: too long to be a username or password at all.
-      const refused = reason instanceof ApiError && [401, 422].includes(reason.status);
-      setError(refused ? "loginWrong" : "errorGeneric");
+      setError(loginError(reason));
       setPassword("");
       setSending(false);
     }
@@ -60,7 +72,7 @@ export function LoginPage() {
         />
         {error && (
           <p className="field-error" role="alert">
-            {t(error)}
+            {t(error.key, { minutes: error.minutes ?? 0 })}
           </p>
         )}
         <button type="submit" disabled={sending}>

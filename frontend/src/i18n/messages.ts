@@ -16,6 +16,8 @@ const en = {
   loginTitle: "Sign in",
   loginHelp: "No account? An admin of the system creates it.",
   loginWrong: "Wrong username or password, or the account is disabled.",
+  loginLocked:
+    "Too many failed logins. Wait before trying again (minutes: {minutes}), or ask an admin for a new password.",
   loginEnded: "Your login has ended. Sign in again to go on where you were.",
   username: "Username",
   password: "Password",
@@ -162,6 +164,8 @@ const ar: Record<MessageKey, string> = {
   loginTitle: "تسجيل الدخول",
   loginHelp: "ليس لديك حساب؟ مدير النظام هو من ينشئه.",
   loginWrong: "اسم المستخدم أو كلمة المرور غير صحيحة، أو الحساب موقوف.",
+  loginLocked:
+    "محاولات دخول فاشلة كثيرة. انتظر قبل المحاولة مرة أخرى (بالدقائق: {minutes})، أو اطلب من مدير النظام كلمة مرور جديدة.",
   loginEnded: "انتهت جلسة الدخول. سجّل الدخول مرة أخرى لتكمل من حيث توقفت.",
   username: "اسم المستخدم",
   password: "كلمة المرور",
