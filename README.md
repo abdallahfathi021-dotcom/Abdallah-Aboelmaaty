@@ -35,7 +35,7 @@ backend/
     agency_reviews.py   regulatory agencies: sample, decision, effect on release
     alerts.py           when a delay alert is due, opened and closed
     alert_job.py        periodic alert check (python -m app.alert_job), logged
-                        in alert_checks
+                        in alert_checks; also deletes old logins
     notify.py           emails new alerts, at most once each
     mailer.py           SMTP connection and failure types
     kpis.py             release-time KPIs: what each measure means, in Python
@@ -285,7 +285,7 @@ curl -X POST localhost:8000/agency-reviews/1/decision \
 
 ### Logins and roles
 
-Every request needs a login, reading included. `POST /auth/login` with a username and password returns a bearer token, valid for `ACCESS_TOKEN_HOURS` (default 12, about one shift); send it as `Authorization: Bearer <token>`. `POST /auth/logout` revokes it.
+Every request needs a login, reading included. `POST /auth/login` with a username and password returns a bearer token, valid for `ACCESS_TOKEN_HOURS` (default 12, about one shift); send it as `Authorization: Bearer <token>`. `POST /auth/logout` revokes it. The [delay alert job](#delay-alerts) deletes the record of a login 30 days after it expired or was revoked.
 
 | Role | May |
 | --- | --- |
@@ -368,7 +368,7 @@ python -m app.alert_job          # one check
 python -m app.alert_job --loop   # every ALERT_CHECK_INTERVAL_SECONDS (default 300)
 ```
 
-The check is derived entirely from the event log, so running it again changes nothing, and a run that was missed catches up on the next one. Raising or removing a target closes the alerts that are no longer due.
+The check is derived entirely from the event log, so running it again changes nothing, and a run that was missed catches up on the next one. Each run ends by deleting old logins, see [Logins and roles](#logins-and-roles). Raising or removing a target closes the alerts that are no longer due.
 
 A delay can also start and end between two runs: for example a container crosses the inspection target and leaves inspection within the same five minutes, or within the day when the check runs from a daily cron. The next run still stores it, as an alert that is already closed, with the same opening time (the deadline) and closing time (the exit, or gate-out for storage) it would have had. So `GET /alerts?status=closed` lists every visit that went over its target, however often the check runs. To find them, each run is logged in the `alert_checks` table, and the next run looks at the stage exits that happened, or were recorded, since then. The very first run has nothing to compare with and does not go back over older history, and a new or changed target applies only to exits from then on. An alert stored this way has a `created_at` later than its `closed_at`, and is never emailed, because it was never live.
 
