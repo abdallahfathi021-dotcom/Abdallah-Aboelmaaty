@@ -5,7 +5,14 @@ import pytest
 from sqlalchemy import select
 
 from app import create_user as create_user_cli
-from app.auth import hash_password, issue_token, token_hash, verify_password
+from app.auth import (
+    KEEP_ENDED_TOKENS,
+    delete_ended_tokens,
+    hash_password,
+    issue_token,
+    token_hash,
+    verify_password,
+)
 from app.models import AccessToken, AuditEntry, User, UserRole
 from tests.conftest import TEST_PASSWORD
 
@@ -98,6 +105,45 @@ def test_token_is_stored_hashed(anon_client, make_user, session):
     assert stored
     assert token not in stored
     assert token_hash(token) in stored
+
+
+def test_long_ended_tokens_are_deleted_and_the_others_kept(make_user, session):
+    user, _ = make_user()
+    now = datetime.now(UTC)
+    day = timedelta(days=1)
+    long_ago = now - KEEP_ENDED_TOKENS - day
+    recently = now - KEEP_ENDED_TOKENS + day
+
+    def token(expires_at, revoked_at=None) -> str:
+        plain, row = issue_token(session, user, timedelta(0))
+        row.expires_at, row.revoked_at = expires_at, revoked_at
+        session.flush()
+        return token_hash(plain)
+
+    kept = {
+        "valid": token(now + day),
+        "expired recently": token(recently),
+        "revoked recently": token(now + day, revoked_at=recently),
+    }
+    token(long_ago)
+    # Signed out long ago, though the token would still be running.
+    token(now + day, revoked_at=long_ago)
+    token(long_ago, revoked_at=long_ago - day)
+
+    assert delete_ended_tokens(session, now) == 3
+    left = set(session.scalars(select(AccessToken.token_hash)))
+    assert set(kept.values()) <= left
+    assert len(left) == len(kept) + 1  # and the one make_user signed in with
+
+    assert delete_ended_tokens(session, now) == 0
+
+
+def test_deleting_ended_tokens_signs_nobody_out(anon_client, make_user, session):
+    user, _ = make_user()
+    body = login(anon_client, user.username).json()
+    delete_ended_tokens(session, datetime.now(UTC))
+    headers = {"Authorization": f"Bearer {body['access_token']}"}
+    assert anon_client.get("/auth/me", headers=headers).status_code == 200
 
 
 @pytest.fixture
