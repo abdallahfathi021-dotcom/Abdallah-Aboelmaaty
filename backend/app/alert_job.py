@@ -9,6 +9,9 @@ in a row changes nothing the second time.
 With a mail server configured, each newly opened alert is then emailed to the
 owning department (see ``app.notify``).
 
+Each run ends by deleting login tokens that ended long ago (see ``app.auth``),
+because this is the one job that runs regularly.
+
     python -m app.alert_job          # one check, then exit (for cron)
     python -m app.alert_job --loop   # check every ALERT_CHECK_INTERVAL_SECONDS
 """
@@ -34,6 +37,7 @@ from app.alerts import (
     missed_alerts,
     reconcile,
 )
+from app.auth import delete_ended_tokens
 from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.mailer import Mailer
@@ -252,6 +256,12 @@ def check_once(settings: Settings) -> CheckResult:
             sent.failed,
             sent.skipped,
         )
+    # Last, and in its own transaction, so that it can never hold up alerts.
+    with SessionLocal() as session:
+        deleted = delete_ended_tokens(session, now)
+        session.commit()
+    if deleted:
+        log.info("login tokens: %d deleted that ended long ago", deleted)
     return result
 
 

@@ -1,11 +1,15 @@
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import select, text
 
+from app import alert_job
 from app.alert_job import run_check, storage_policy
 from app.alerts import StoragePolicy
+from app.auth import KEEP_ENDED_TOKENS, issue_token
 from app.config import Settings
-from app.models import Alert, AlertCheck, AlertKind
+from app.models import AccessToken, Alert, AlertCheck, AlertKind
 from tests.helpers import create_container, create_shipment, record, set_lane, start_scan
 
 T0 = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
@@ -241,3 +245,30 @@ def test_five_minute_scan_target_ignores_the_wait_in_the_queue(client, session):
     assert (alert.stage.code, alert.target_minutes) == ("xray_scan", 5)
     assert alert.visit_entered_at == start
     assert alert.due_at == start + 5 * minute
+
+
+def test_each_run_also_deletes_login_tokens_that_ended_long_ago(session, make_user, monkeypatch):
+    monkeypatch.setattr(alert_job, "SessionLocal", lambda: nullcontext(session))
+    user, _ = make_user()
+    _, ended = issue_token(session, user, -(KEEP_ENDED_TOKENS + D))
+    session.commit()
+    ended_id = ended.id
+
+    alert_job.check_once(Settings(_env_file=None, smtp_host=None))
+
+    left = list(session.scalars(select(AccessToken.id).where(AccessToken.user_id == user.id)))
+    assert ended_id not in left
+    assert len(left) == 1  # the login that is still valid
+
+
+def test_a_failing_token_cleanup_does_not_undo_the_alert_check(session, monkeypatch):
+    monkeypatch.setattr(alert_job, "SessionLocal", lambda: nullcontext(session))
+
+    def fail(*args):
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(alert_job, "delete_ended_tokens", fail)
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        alert_job.check_once(Settings(_env_file=None, smtp_host=None))
+    session.rollback()
+    assert len(list(session.scalars(select(AlertCheck)))) == 1
