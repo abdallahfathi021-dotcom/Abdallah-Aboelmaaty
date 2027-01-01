@@ -1,16 +1,17 @@
 """Department dashboard: which containers are in a department's stages now.
 
-Everything here is derived from the stage event log; there is no separate
-"current stage" table that could drift from the log. The work is done in
-SQL so that a board reads one row per (container, stage) pair and the day's
-events, not every event ever recorded for the department's stages.
+Open visits come from ``open_stage_visits``, which holds one row per container
+and stage it is in right now, so the board costs the same after years of
+history. The stage event log stays the source of truth: a database trigger
+updates that table in the transaction that records an event, and
+``app.open_visits`` checks one against the other. The counts for a day are
+read from the log itself, through the index on the event time.
 
 A visit is open when the latest event of a container in a stage is an
-``enter``: an enter event with no later event for that container and stage.
-The transition rules (``app.transitions``) make enter and exit alternate per
-stage, so that ``enter`` is also when the open visit began, the same answer
-``app.dwell.build_visits`` gives from the full history. Events at the same
-instant are ordered by id, the order they were recorded.
+``enter``. The transition rules (``app.transitions``) make enter and exit
+alternate per stage, so that ``enter`` is also when the open visit began, the
+same answer ``app.dwell.build_visits`` gives from the full history. Events at
+the same instant are ordered by id, the order they were recorded.
 """
 
 from collections import Counter
@@ -19,11 +20,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, func, select, tuple_
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy import Select, func, select
+from sqlalchemy.orm import Session
 
 from app.lanes import has_lane
-from app.models import Container, EventType, Lane, StageEvent
+from app.models import Container, EventType, Lane, OpenStageVisit, StageEvent
 
 
 @dataclass(frozen=True)
@@ -69,11 +70,13 @@ def day_bounds(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
     return start, end
 
 
-def _filtered(query: Select, board: BoardFilter) -> Select:
-    query = query.where(StageEvent.stage_id.in_(board.stage_ids))
+def _filtered(
+    query: Select, board: BoardFilter, source: type[StageEvent] | type[OpenStageVisit]
+) -> Select:
+    query = query.where(source.stage_id.in_(board.stage_ids))
     if board.shipment_id is None and board.lane is None:
         return query
-    query = query.join(Container, StageEvent.container_id == Container.id)
+    query = query.join(Container, source.container_id == Container.id)
     if board.shipment_id is not None:
         query = query.where(Container.shipment_id == board.shipment_id)
     if board.lane is not None:
@@ -82,27 +85,11 @@ def _filtered(query: Select, board: BoardFilter) -> Select:
 
 
 def open_visits(board: BoardFilter):
-    """Subquery of the open visits: container_id, stage_id and entered_at.
-
-    An enter event with no later event for the same container and stage.
-    """
-    later = aliased(StageEvent)
-    has_later_event = (
-        select(later.id)
-        .where(
-            later.container_id == StageEvent.container_id,
-            later.stage_id == StageEvent.stage_id,
-            tuple_(later.occurred_at, later.id) > tuple_(StageEvent.occurred_at, StageEvent.id),
-        )
-        .exists()
-    )
+    """Subquery of the open visits: container_id, stage_id and entered_at."""
     return _filtered(
-        select(
-            StageEvent.container_id,
-            StageEvent.stage_id,
-            StageEvent.occurred_at.label("entered_at"),
-        ).where(StageEvent.event_type == EventType.ENTER, ~has_later_event),
+        select(OpenStageVisit.container_id, OpenStageVisit.stage_id, OpenStageVisit.entered_at),
         board,
+        OpenStageVisit,
     ).subquery("open_visits")
 
 
@@ -120,8 +107,7 @@ def department_board(
     """
     # All open visits are read: there are only as many as containers in the
     # department's stages right now, and the total and per-stage counts need
-    # them all. Sorting and limiting here also keeps PostgreSQL from choosing
-    # a plan that walks the whole event history in time order to fill a LIMIT.
+    # them all.
     visits = open_visits(board)
     every_visit = sorted(
         (
@@ -140,6 +126,7 @@ def department_board(
                 .where(StageEvent.occurred_at >= day_start, StageEvent.occurred_at < day_end)
                 .group_by(StageEvent.stage_id, StageEvent.event_type),
                 board,
+                StageEvent,
             )
         )
     }

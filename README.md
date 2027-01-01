@@ -6,7 +6,7 @@ This is an independent personal project. It is generic, is not connected to any 
 
 ## How it works
 
-Every time a container enters or leaves a stage of its path, one **stage event** is recorded with the time it happened. Everything else is derived from that log:
+Every time a container enters or leaves a stage of its path, one **stage event** is recorded with the time it happened. Everything else is derived from that log, which is the only source of truth:
 
 - where the container is now, and since when
 - how long it spent in each stage (dwell time), including repeat visits
@@ -31,11 +31,13 @@ backend/
     dwell.py            dwell and waiting time calculation
     route.py            where a container came from and is expected next
     boards.py           department dashboards: open visits and daily counts
+    open_visits.py      checks the table of open visits against the event log
+                        (python -m app.open_visits)
     holds.py            holds on release (X-ray suspicion): opening and closing
     agency_reviews.py   regulatory agencies: sample, decision, effect on release
     alerts.py           when a delay alert is due, opened and closed
     alert_job.py        periodic alert check (python -m app.alert_job), logged
-                        in alert_checks
+                        in alert_checks; also deletes old logins
     notify.py           emails new alerts, at most once each
     mailer.py           SMTP connection and failure types
     kpis.py             release-time KPIs: what each measure means, in Python
@@ -100,6 +102,7 @@ The interactive API docs are then at http://localhost:8000/docs.
 `alembic downgrade <revision>` also works on a database with data in it, but **it deletes data, and upgrading again does not bring it back**. Take a backup first (`pg_dump`) if the data matters.
 
 - Downgrading past the migration that added a table or column deletes what is in it: past `0014` the log of failed logins, past `0013` the agency reviews, past `0010` the email deliveries, past `0009` the contacts, past `0008` the log of alert checks, past `0007` the holds, past `0005` the users, logins and audit log, and past `0004` the alerts.
+- Downgrading past `0015` removes the table of open visits. Nothing is lost: upgrading fills it again from the event log.
 - Downgrading past `0012` joins the X-ray queue and scan into one visit again, and past `0011` rounds targets up to whole hours.
 - Downgrading past `0002` removes the reference stages, and with them **every stage event**. Containers, shipments and declarations stay until `alembic downgrade base`, which removes everything.
 
@@ -242,8 +245,8 @@ The rules follow Damietta's order (see the study, stage 7):
 - **Endorsement on the scan.** The X-ray exit must carry the specialist's endorsement as `outcome`: `no_notes` (لا ملاحظات), `densities` (كثافات) or `suspicion` (اشتباه).
 - **Return to inspection.** After `densities` or `suspicion`, `customs_release` is refused until the container has gone back to physical inspection and left it again.
 - **Result of the return.** The exit of that return inspection must carry what it found as `outcome`: `violation_found` (وُجدت مخالفة) or `no_violation_found` (لم توجد مخالفة). A violation counts whether or not a seizure report was written. The first inspection, before the scan, needs no result.
-- **Suspicion hold.** A `suspicion` exit must also carry `report_number` and `memo_number` (the report and the suspicion memo). It opens a hold raised by the X-ray unit and handed to the movement officer, and `customs_release` is refused while the hold is open. The case committee decides when it is lifted: `POST /holds/{id}/close` with the names of its head and members, once the container has been brought back to physical inspection. Only a `committee` user (or an admin, to correct mistakes) can record that. Holds lifted before migration `0015` show the movement officer who signed them then.
-- **Upgrading to `0015`.** The inspection unit and supervisors can no longer lift a hold, so create a `committee` account before the next one has to be lifted.
+- **Suspicion hold.** A `suspicion` exit must also carry `report_number` and `memo_number` (the report and the suspicion memo). It opens a hold raised by the X-ray unit and handed to the movement officer, and `customs_release` is refused while the hold is open. The case committee decides when it is lifted: `POST /holds/{id}/close` with the names of its head and members, once the container has been brought back to physical inspection. Only a `committee` user (or an admin, to correct mistakes) can record that. Holds lifted before migration `0016` show the movement officer who signed them then.
+- **Upgrading to `0016`.** The inspection unit and supervisors can no longer lift a hold, so create a `committee` account before the next one has to be lifted.
 
 ```bash
 curl -X POST localhost:8000/containers/ZZZU0000010/events \
@@ -287,7 +290,7 @@ curl -X POST localhost:8000/agency-reviews/1/decision \
 
 ### Logins and roles
 
-Every request needs a login, reading included. `POST /auth/login` with a username and password returns a bearer token, valid for `ACCESS_TOKEN_HOURS` (default 12, about one shift); send it as `Authorization: Bearer <token>`. `POST /auth/logout` revokes it.
+Every request needs a login, reading included. `POST /auth/login` with a username and password returns a bearer token, valid for `ACCESS_TOKEN_HOURS` (default 12, about one shift); send it as `Authorization: Bearer <token>`. `POST /auth/logout` revokes it. The [delay alert job](#delay-alerts) deletes the record of a login 30 days after it expired or was revoked.
 
 | Role | May |
 | --- | --- |
@@ -339,7 +342,16 @@ curl -H "Authorization: Bearer $TOKEN" \
   'localhost:8000/departments/customs_inspection/containers?lane=red'
 ```
 
-The board is computed in SQL from the stage event log. A visit is open when a container's latest event in a stage is an `enter`; an index on `stage_events (stage_id, container_id, occurred_at, id)` answers that without reading old, finished visits from the table, and the lane and shipment filters run in the database too. To measure it on synthetic data, point the benchmark at a database used only for that (it migrates it and adds containers):
+The board reads the containers in a stage now from `open_stage_visits`, a small table with one row per open visit, so it does not slow down as years of finished visits pile up. The stage event log stays the source of truth: a visit is open when a container's latest event in a stage is an `enter`, and a database trigger updates the table in the same transaction that records, changes or removes an event. The counts for the day come from the log, by event time. The lane and shipment filters run in the database too.
+
+The table can only differ from the log if the trigger was bypassed, for example by restoring data with triggers disabled. To check it, and rebuild it from the log if needed (new events wait for the few seconds this takes):
+
+```bash
+python -m app.open_visits          # exit status 1 if they differ
+python -m app.open_visits --fix
+```
+
+To measure it on synthetic data, point the benchmark at a database used only for that (it migrates it and adds containers):
 
 ```bash
 cd backend
@@ -348,7 +360,7 @@ DATABASE_URL=postgresql+psycopg://tracking:tracking@localhost:5432/tracking_benc
   python scripts/bench_department_board.py --containers 50000 --history-days 180
 ```
 
-In a development container with 50,000 synthetic containers (about 1.07 million stage events over six months), a board took 0.9 to 4.4 seconds before this change and 25 to 50 ms after it.
+In a development container, a board took 20 to 35 ms on about 240,000 synthetic containers (5.4 million stage events over three years). Before the table of open visits it took 54 to 118 ms there, growing with the history. The trigger adds about 0.01 ms to each recorded event.
 
 ### Delay alerts
 
@@ -371,7 +383,7 @@ python -m app.alert_job          # one check
 python -m app.alert_job --loop   # every ALERT_CHECK_INTERVAL_SECONDS (default 300)
 ```
 
-The check is derived entirely from the event log, so running it again changes nothing, and a run that was missed catches up on the next one. Raising or removing a target closes the alerts that are no longer due.
+The check is derived entirely from the event log, so running it again changes nothing, and a run that was missed catches up on the next one. Each run ends by deleting old logins, see [Logins and roles](#logins-and-roles). Raising or removing a target closes the alerts that are no longer due.
 
 A delay can also start and end between two runs: for example a container crosses the inspection target and leaves inspection within the same five minutes, or within the day when the check runs from a daily cron. The next run still stores it, as an alert that is already closed, with the same opening time (the deadline) and closing time (the exit, or gate-out for storage) it would have had. So `GET /alerts?status=closed` lists every visit that went over its target, however often the check runs. To find them, each run is logged in the `alert_checks` table, and the next run looks at the stage exits that happened, or were recorded, since then. The very first run has nothing to compare with and does not go back over older history, and a new or changed target applies only to exits from then on. An alert stored this way has a `created_at` later than its `closed_at`, and is never emailed, because it was never live.
 

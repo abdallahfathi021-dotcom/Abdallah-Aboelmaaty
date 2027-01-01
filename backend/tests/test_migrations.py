@@ -217,6 +217,28 @@ def test_database_in_use_can_be_downgraded_to_base_and_upgraded_again(migrate):
     assert count(connection, "containers") == 0
 
 
+def test_open_visits_are_filled_from_the_events_already_recorded(migrate):
+    connection, upgrade, downgrade = migrate
+    downgrade("0014")
+    visit = [("valuation", "enter", 0), ("valuation", "exit", 60)]
+    add_container(connection, "ZZZU9000001", visit)
+    returned = add_container(connection, "ZZZU9000002", [*visit, ("valuation", "enter", 90)])
+
+    upgrade("0015")
+    rows = connection.execute(
+        text(
+            "SELECT v.container_id, s.code, e.occurred_at = v.entered_at, e.event_type"
+            " FROM open_stage_visits v JOIN stages s ON s.id = v.stage_id"
+            " JOIN stage_events e ON e.id = v.event_id"
+        )
+    )
+    assert [tuple(row) for row in rows] == [(returned, "valuation", True, "enter")]
+
+    # Kept in step from then on.
+    connection.execute(text("DELETE FROM stage_events"))
+    assert count(connection, "open_stage_visits") == 0
+
+
 def test_old_holds_keep_the_movement_officer_and_new_ones_the_committee_head(migrate):
     connection, upgrade, downgrade = migrate
     fill_every_table(connection)
@@ -226,8 +248,8 @@ def test_old_holds_keep_the_movement_officer_and_new_ones_the_committee_head(mig
     assert lifted > 0
     assert connection.scalar(text(signed.format("committee_head"))) == lifted
 
-    downgrade("0014")
+    downgrade("0015")
     assert connection.scalar(text(signed.format("movement_officer"))) == lifted
-    upgrade("0015")
+    upgrade("0016")
     assert connection.scalar(text(signed.format("movement_officer"))) == lifted
     assert connection.scalar(text(signed.format("committee_head"))) == 0

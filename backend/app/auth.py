@@ -12,7 +12,7 @@ import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models import AccessToken, User
@@ -24,6 +24,10 @@ _SCRYPT_P = 1
 _SCRYPT_LENGTH = 32
 
 MIN_PASSWORD_LENGTH = 10
+
+# How long a token's row is kept after the token stopped working, so that a
+# recent login can still be looked into.
+KEEP_ENDED_TOKENS = timedelta(days=30)
 
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
@@ -103,3 +107,17 @@ def revoke_user_tokens(session: Session, user_id: int, now: datetime) -> None:
         .where(AccessToken.user_id == user_id, AccessToken.revoked_at.is_(None))
         .values(revoked_at=now)
     )
+
+
+def delete_ended_tokens(session: Session, now: datetime) -> int:
+    """Delete the tokens that expired or were revoked long ago. Returns how many.
+
+    Such a token is refused with or without its row, so nobody is signed out.
+    """
+    cutoff = now - KEEP_ENDED_TOKENS
+    result = session.execute(
+        delete(AccessToken).where(
+            or_(AccessToken.expires_at < cutoff, AccessToken.revoked_at < cutoff)
+        )
+    )
+    return result.rowcount
