@@ -237,3 +237,19 @@ def test_open_visits_are_filled_from_the_events_already_recorded(migrate):
     # Kept in step from then on.
     connection.execute(text("DELETE FROM stage_events"))
     assert count(connection, "open_stage_visits") == 0
+
+
+def test_old_holds_keep_the_movement_officer_and_new_ones_the_committee_head(migrate):
+    connection, upgrade, downgrade = migrate
+    fill_every_table(connection)
+    connection.execute(text("DELETE FROM holds WHERE closed_at IS NULL"))
+    signed = "SELECT count(*) FROM holds WHERE {} IS NOT NULL"
+    lifted = count(connection, "holds")
+    assert lifted > 0
+    assert connection.scalar(text(signed.format("committee_head"))) == lifted
+
+    downgrade("0015")
+    assert connection.scalar(text(signed.format("movement_officer"))) == lifted
+    upgrade("0016")
+    assert connection.scalar(text(signed.format("movement_officer"))) == lifted
+    assert connection.scalar(text(signed.format("committee_head"))) == 0

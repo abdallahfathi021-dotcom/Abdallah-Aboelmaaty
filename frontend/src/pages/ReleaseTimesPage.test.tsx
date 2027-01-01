@@ -25,6 +25,10 @@ const REPORT: KpiReport = {
   customs_release: summary(8, 40 * HOUR, 70 * HOUR),
   post_release: summary(8, 5 * HOUR, 9 * HOUR),
   waiting: NOTHING,
+  xray_hits: [
+    { endorsement: "suspicion", checked: 4, violations: 3, rate: 0.75, without_result: 1 },
+    { endorsement: "densities", checked: 0, violations: 0, rate: null, without_result: 0 },
+  ],
   stages: [
     {
       stage_code: "physical_inspection",
@@ -103,6 +107,14 @@ describe("ReleaseTimesPage", () => {
     // The period the API chose.
     expect(screen.getByLabelText("From")).toHaveValue("2026-03-01");
     expect(screen.getByLabelText("To")).toHaveValue("2026-03-07");
+  });
+
+  it("shows the X-ray hit rate, with densities apart", async () => {
+    mockApi({ "/kpis/release-times": { body: REPORT } });
+    show();
+    await screen.findByRole("heading", { name: "X-ray hit rate" });
+    expect(row("Suspicion")).toHaveTextContent(/4\s*3\s*75%/);
+    expect(row("Densities")).toHaveTextContent("–");
   });
 
   it("uses the Arabic names in Arabic", async () => {

@@ -68,7 +68,7 @@ ENDORSEMENT_WEIGHTS = {
 }
 # How often the return inspection finds a violation in the demo; also made up.
 DEMO_VIOLATION_CHANCE = {XrayEndorsement.DENSITIES: 0.15, XrayEndorsement.SUSPICION: 0.6}
-DEMO_OFFICERS = ["Demo Officer 1", "Demo Officer 2"]  # made-up names
+DEMO_COMMITTEE_HEADS = ["Demo Head 1", "Demo Head 2"]  # made-up names
 DEMO_COMMITTEE = ["Demo Member A", "Demo Member B", "Demo Member C"]
 # How many agencies review a container in the demo, and how likely each number is.
 AGENCY_COUNT_WEIGHTS = {1: 60, 2: 30, 3: 10}
@@ -156,8 +156,8 @@ def seed(
                     break
                 session.add(_event(container, stage, EventType.ENTER, clock))
                 if hold is not None and stage.code == "physical_inspection":
-                    # Opened in the yard: the movement officer and the
-                    # committee lift the hold once the return inspection ends.
+                    # Opened in the yard: the committee lifts the hold once
+                    # the return inspection ends.
                     _close_demo_hold(hold, clock + duration, rng)
                     hold = None
                 clock += duration
@@ -240,7 +240,7 @@ def _demo_hold(container: Container, stage: Stage, event: StageEvent, rng: rando
 
 def _close_demo_hold(hold: Hold, at: datetime, rng: random.Random) -> None:
     hold.closed_at = at
-    hold.movement_officer = rng.choice(DEMO_OFFICERS)
+    hold.committee_head = rng.choice(DEMO_COMMITTEE_HEADS)
     hold.committee_members = rng.sample(DEMO_COMMITTEE, 2)
     hold.close_notes = "Synthetic demo case."
 

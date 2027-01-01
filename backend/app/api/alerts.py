@@ -29,6 +29,10 @@ def _visible_department_id(session: SessionDep, user: User, department: str | No
                 status.HTTP_403_FORBIDDEN, "you can only see your own department's alerts"
             )
         return user.department_id
+    if user.role not in (UserRole.SUPERVISOR, UserRole.ADMIN):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "alerts are for departments, supervisors and admins"
+        )
     if department is None:
         return None
     department_id = session.scalar(select(Department.id).where(Department.code == department))

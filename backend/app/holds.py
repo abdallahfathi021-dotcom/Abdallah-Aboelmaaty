@@ -2,8 +2,8 @@
 
 The only hold today is an X-ray suspicion. It opens when the X-ray unit
 records a scan exit endorsed "suspicion", with its report and suspicion
-memo, and is handed over to the movement officer. It closes when the movement
-officer and the case committee sign, after the container has been brought
+memo, and is handed over to the movement officer. It closes when the head
+and the members of the case committee sign, after the container has been brought
 back to physical inspection and opened in the yard.
 """
 
@@ -53,13 +53,13 @@ def close_hold(
     hold: Hold,
     *,
     closed_at: datetime,
-    movement_officer: str,
+    committee_head: str,
     committee_members: list[str],
     notes: str | None,
     user: User,
     now: datetime,
 ) -> None:
-    """Close ``hold`` with the movement officer's and committee's signatures.
+    """Close ``hold`` with the signatures of the committee's head and members.
 
     The container must have been brought back to physical inspection (opened
     in the yard) after the hold was raised, and no later than ``closed_at``.
@@ -88,7 +88,7 @@ def close_hold(
             "and opened before the hold is closed"
         )
     hold.closed_at = closed_at
-    hold.movement_officer = movement_officer
+    hold.committee_head = committee_head
     hold.committee_members = committee_members
     hold.close_notes = notes
     hold.closed_by = user

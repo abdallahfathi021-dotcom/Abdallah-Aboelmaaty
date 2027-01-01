@@ -122,7 +122,7 @@ Open http://localhost:5173. The dev server forwards `/api/...` to the backend, s
 - **Find a container** (`/`): type a container number, or part of it (at least 3 letters or digits), such as the last digits from a phone call. A complete number is checked (ISO 6346 check digit) and opens its timeline; a part lists the first 20 matching containers.
 - **Container timeline** (`/containers/{number}`): where the container is now, which department holds it and since when, where it came from and where it is expected next, total and waiting time, and all 14 stages in the port's order with the time spent in each visit and who recorded its entry and exit. Physical inspection and X-ray show as "not needed" for lanes other than red. The regulatory agencies that sampled the container are listed with each one's decision and time.
 - **Departments** (`/departments`, `/departments/{code}`): each department's board from `GET /departments/{code}/containers`: counts per stage, and the containers waiting, longest first, each with where it came from and where it is expected next, with over-target rows highlighted. Filter by lane and day. The board refreshes every minute. The department's open alerts are at the top, for its own users, supervisors and admins; others see a note there instead. **My department** in the menu opens the signed-in user's own board.
-- **Release times** (`/release-times`, supervisors and admins): the [release-time KPIs](#release-time-kpis) of a period, in total and by stage, regulatory agency and lane.
+- **Release times** (`/release-times`, supervisors and admins): the [release-time KPIs](#release-time-kpis) of a period, in total and by stage, regulatory agency and lane, with the X-ray hit rate.
 - **Arabic and English**: the button at the top switches language and direction (right to left in Arabic), and the choice is remembered in the browser. Stage and department names come from the API in both languages. Times are shown in the port's time zone (`VITE_PORT_TIMEZONE`, default `Africa/Cairo`), with Latin digits in both languages.
 
 Run `python -m app.seed_demo` first to have synthetic containers to look at.
@@ -211,7 +211,7 @@ Everything except `/health`, `/auth/login` and the API docs needs a login, readi
 | POST, GET | `/containers/{number}/events` | Record or list stage enter/exit events |
 | GET | `/containers/{number}/timeline` | Current stage, dwell per stage, waiting and elapsed time, X-ray endorsement, holds and agency reviews |
 | GET | `/containers/{number}/holds`, `/holds` | A container's holds, or open (or closed, or all) holds across containers |
-| POST | `/holds/{id}/close` | Lift a hold with the movement officer's and committee's signatures |
+| POST | `/holds/{id}/close` | Lift a hold with the signatures of the committee's head and members |
 | GET | `/agencies` | Reference data: the regulatory agencies |
 | GET, POST | `/containers/{number}/agency-reviews` | A container's agency reviews, or record that an agency drew its sample |
 | POST | `/agency-reviews/{id}/decision` | Record the agency's decision: accepted or rejected |
@@ -245,7 +245,8 @@ The rules follow Damietta's order (see the study, stage 7):
 - **Endorsement on the scan.** The X-ray exit must carry the specialist's endorsement as `outcome`: `no_notes` (لا ملاحظات), `densities` (كثافات) or `suspicion` (اشتباه).
 - **Return to inspection.** After `densities` or `suspicion`, `customs_release` is refused until the container has gone back to physical inspection and left it again.
 - **Result of the return.** The exit of that return inspection must carry what it found as `outcome`: `violation_found` (وُجدت مخالفة) or `no_violation_found` (لم توجد مخالفة). A violation counts whether or not a seizure report was written. The first inspection, before the scan, needs no result.
-- **Suspicion hold.** A `suspicion` exit must also carry `report_number` and `memo_number` (the report and the suspicion memo). It opens a hold raised by the X-ray unit and handed to the movement officer, and `customs_release` is refused while the hold is open. The movement officer and the case committee lift it with `POST /holds/{id}/close` once the container has been brought back to physical inspection; the inspection unit, a supervisor or an admin records that.
+- **Suspicion hold.** A `suspicion` exit must also carry `report_number` and `memo_number` (the report and the suspicion memo). It opens a hold raised by the X-ray unit and handed to the movement officer, and `customs_release` is refused while the hold is open. The case committee decides when it is lifted: `POST /holds/{id}/close` with the names of its head and members, once the container has been brought back to physical inspection. Only a `committee` user (or an admin, to correct mistakes) can record that. Holds lifted before migration `0016` show the movement officer who signed them then.
+- **Upgrading to `0016`.** The inspection unit and supervisors can no longer lift a hold, so create a `committee` account before the next one has to be lifted.
 
 ```bash
 curl -X POST localhost:8000/containers/ZZZU0000010/events \
@@ -255,7 +256,7 @@ curl -X POST localhost:8000/containers/ZZZU0000010/events \
 
 curl -X POST localhost:8000/holds/1/close \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"closed_at": "2026-03-01T15:00:00+02:00", "movement_officer": "Test Officer",
+  -d '{"closed_at": "2026-03-01T15:00:00+02:00", "committee_head": "Test Head",
        "committee_members": ["Test Member A", "Test Member B"]}'
 ```
 
@@ -281,6 +282,7 @@ curl -X POST localhost:8000/agency-reviews/1/decision \
 
 - **In parallel.** Any number of agencies can have a review open at the same time, one each per container. A sample may be drawn before the container enters `agency_review`, for example while it is open for physical inspection, as the study recommends.
 - **Release waits for all of them.** `customs_release` is refused while an agency that drew a sample has not decided, or while an agency's latest decision is `rejected`. After a rejection the agency can draw a new sample, and its new decision then counts.
+- **No release under reservation before the result.** The import rules (decree 770 of 2005, articles 85 and 86) allow moving goods to the importer's store before the laboratory result, but in Damietta the result comes first, so the system has no such release.
 - **What the system cannot know.** Which agencies a container needs depends on the goods and is not modelled, so a container with no recorded sample is not stopped.
 - Decisions are final, and no sample can be drawn after the container has entered `customs_release`.
 - Samples and decisions are recorded by users of the `regulatory_agencies` department, or an admin. That department records for all the agencies.
@@ -293,6 +295,7 @@ Every request needs a login, reading included. `POST /auth/login` with a usernam
 | Role | May |
 | --- | --- |
 | `department` | Belongs to one department. Records enter/exit events only for the stages that department owns, so customs inspection records physical inspection and the X-ray unit records the X-ray queue and scan, but neither can record the other's stage. Registers shipments, containers and declarations. Sees its own department's alerts. A `customs_risk` user also sets the declaration lane. |
+| `committee` | Lifts X-ray suspicion holds, for the committee formed for the case. Records nothing else, and sees no alerts or reports. |
 | `supervisor` | Sees every department's alerts and the KPI reports. Records nothing. |
 | `admin` | Manages users and stage targets, reads the audit log, and may record any stage and set any lane, to correct mistakes. |
 

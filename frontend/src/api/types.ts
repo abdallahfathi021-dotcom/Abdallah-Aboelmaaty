@@ -13,7 +13,7 @@ export interface User {
   id: number;
   username: string;
   full_name: string | null;
-  role: "department" | "supervisor" | "admin";
+  role: "department" | "committee" | "supervisor" | "admin";
   // Only department users have one.
   department_code: string | null;
 }
@@ -41,8 +41,10 @@ export interface Hold {
   raised_department_code: string;
   raised_by: string | null;
   closed_at: string | null;
-  movement_officer: string | null;
+  committee_head: string | null;
   committee_members: string[] | null;
+  // Only on holds lifted before the committee's head signed them.
+  movement_officer: string | null;
   close_notes: string | null;
   closed_by: string | null;
 }
@@ -210,6 +212,14 @@ export interface KpiReport {
   customs_release: KpiSummary;
   post_release: KpiSummary;
   waiting: KpiSummary;
+  xray_hits: {
+    endorsement: XrayEndorsement;
+    checked: number;
+    violations: number;
+    // violations / checked, null when nothing was checked.
+    rate: number | null;
+    without_result: number;
+  }[];
   stages: {
     stage_code: string;
     stage_name: string;

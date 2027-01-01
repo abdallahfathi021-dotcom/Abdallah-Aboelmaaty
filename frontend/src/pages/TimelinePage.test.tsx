@@ -230,6 +230,7 @@ describe("TimelinePage", () => {
           raised_by: "xray1",
           closed_at: null,
           movement_officer: null,
+          committee_head: null,
           committee_members: null,
           close_notes: null,
           closed_by: null,
@@ -265,5 +266,29 @@ describe("TimelinePage", () => {
     mockTimeline({ ...IN_XRAY, visits: [{ ...inspection, outcome: "violation_found" }, back] });
     renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
     expect(await screen.findAllByText("Violation found")).toHaveLength(1);
+  });
+  it("names who signed a lifted hold", async () => {
+    const lifted = {
+      id: 1,
+      container_number: CONTAINER,
+      reason: "xray_suspicion" as const,
+      status: "closed" as const,
+      report_number: "TEST-RPT-0001",
+      memo_number: "TEST-MEMO-0001",
+      raised_at: "2026-03-01T14:00:00Z",
+      raised_department_code: "customs_xray",
+      raised_by: "xray1",
+      closed_at: "2026-03-01T18:00:00Z",
+      committee_head: "Test Head",
+      committee_members: ["Test Member"],
+      movement_officer: null,
+      close_notes: null,
+      closed_by: "committee1",
+    };
+    const before = { ...lifted, id: 2, committee_head: null, movement_officer: "Test Officer" };
+    mockTimeline({ ...IN_XRAY, holds: [lifted, before] });
+    renderAt(`/containers/${CONTAINER}`, "/containers/:number", <TimelinePage />);
+    expect(await screen.findByText(/by committee head Test Head and members: Test Member/)).toBeVisible();
+    expect(screen.getByText(/by movement officer Test Officer and committee/)).toBeVisible();
   });
 });
