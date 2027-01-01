@@ -215,3 +215,25 @@ def test_database_in_use_can_be_downgraded_to_base_and_upgraded_again(migrate):
     upgrade("head")
     assert stage_order(connection) == reference
     assert count(connection, "containers") == 0
+
+
+def test_open_visits_are_filled_from_the_events_already_recorded(migrate):
+    connection, upgrade, downgrade = migrate
+    downgrade("0014")
+    visit = [("valuation", "enter", 0), ("valuation", "exit", 60)]
+    add_container(connection, "ZZZU9000001", visit)
+    returned = add_container(connection, "ZZZU9000002", [*visit, ("valuation", "enter", 90)])
+
+    upgrade("0015")
+    rows = connection.execute(
+        text(
+            "SELECT v.container_id, s.code, e.occurred_at = v.entered_at, e.event_type"
+            " FROM open_stage_visits v JOIN stages s ON s.id = v.stage_id"
+            " JOIN stage_events e ON e.id = v.event_id"
+        )
+    )
+    assert [tuple(row) for row in rows] == [(returned, "valuation", True, "enter")]
+
+    # Kept in step from then on.
+    connection.execute(text("DELETE FROM stage_events"))
+    assert count(connection, "open_stage_visits") == 0
