@@ -243,8 +243,9 @@ class StageEvent(Base):
 
     __tablename__ = "stage_events"
     __table_args__ = (
-        # Finds the latest event of each container in a stage without reading
-        # the table (department boards); also serves lookups by stage alone.
+        # Finds the latest event of a container in a stage without reading the
+        # table (to keep open_stage_visits in step); also serves lookups by
+        # stage alone.
         Index(
             "ix_stage_events_stage_container_time",
             "stage_id",
@@ -289,6 +290,26 @@ class StageEvent(Base):
     @property
     def department_code(self) -> str:
         return self.stage.department.code
+
+
+class OpenStageVisit(Base):
+    """A container that is in a stage right now: its latest event there is an enter.
+
+    A copy of what the event log says, so that the department boards read only
+    what is in the port now and not years of finished visits. Never written by
+    the application: a trigger on ``stage_events`` (migration 0015) updates it
+    in the transaction that records the event. ``app.open_visits`` checks it.
+    """
+
+    __tablename__ = "open_stage_visits"
+
+    stage_id: Mapped[int] = mapped_column(ForeignKey("stages.id"), primary_key=True)
+    container_id: Mapped[int] = mapped_column(ForeignKey("containers.id"), primary_key=True)
+    # The enter event that began the visit, and its time.
+    event_id: Mapped[int] = mapped_column(
+        ForeignKey("stage_events.id", ondelete="CASCADE"), unique=True
+    )
+    entered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Alert(Base):
